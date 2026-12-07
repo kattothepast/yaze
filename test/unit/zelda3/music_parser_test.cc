@@ -277,10 +277,13 @@ TEST_F(SpcSerializerTest, SerializeCommand) {
 
   auto bytes = SerializeSingleTrack(track);
 
-  ASSERT_EQ(bytes.size(), 3u);
+  // The track is padded with a rest up to its end tick (72).
+  ASSERT_EQ(bytes.size(), 5u);
   EXPECT_EQ(bytes[0], 0xE0);
   EXPECT_EQ(bytes[1], 0x0B);
-  EXPECT_EQ(bytes[2], 0x00);
+  EXPECT_EQ(bytes[2], 0x48);
+  EXPECT_EQ(bytes[3], 0xC9);
+  EXPECT_EQ(bytes[4], 0x00);
 }
 
 TEST_F(SpcSerializerTest, SerializeTrack) {
@@ -373,7 +376,9 @@ TEST_F(MusicBankTest, GetVanillaSongName) {
 TEST_F(MusicBankTest, GetVanillaSongBank) {
   EXPECT_EQ(GetVanillaSongBank(1), MusicBank::Bank::Overworld);
   EXPECT_EQ(GetVanillaSongBank(11), MusicBank::Bank::Overworld);
-  EXPECT_EQ(GetVanillaSongBank(12), MusicBank::Bank::Dungeon);
+  EXPECT_EQ(GetVanillaSongBank(12), MusicBank::Bank::Overworld);
+  EXPECT_EQ(GetVanillaSongBank(15), MusicBank::Bank::Overworld);
+  EXPECT_EQ(GetVanillaSongBank(16), MusicBank::Bank::Dungeon);
   EXPECT_EQ(GetVanillaSongBank(31), MusicBank::Bank::Dungeon);
   EXPECT_EQ(GetVanillaSongBank(32), MusicBank::Bank::Credits);
 }

@@ -205,8 +205,27 @@ void InstrumentEditorView::DrawProperties(MusicInstrument& instrument,
         "How fast volume decays WHILE holding the key (after reaching Sustain "
         "Level). 0 = Infinite sustain, 31 = Fast fade out."));
 
-  // Gain (if not using ADSR, but usually ADSR is preferred for instruments)
-  // TODO: Add Gain Mode toggle
+  // ADSR1 bit 7 selects the envelope source: ADSR, or the GAIN register.
+  bool use_adsr = instrument.use_adsr;
+  if (ImGui::Checkbox(tr("Use ADSR envelope"), &use_adsr)) {
+    instrument.use_adsr = use_adsr;
+    changed = true;
+  }
+  if (show_hints && ImGui::IsItemHovered())
+    ImGui::SetTooltip(
+        tr("Off: the DSP ignores the ADSR values above and uses GAIN."));
+
+  int gain = instrument.gain;
+  if (ImGui::InputInt(tr("GAIN"), &gain, 1, 16,
+                      ImGuiInputTextFlags_CharsHexadecimal)) {
+    instrument.gain = static_cast<uint8_t>(std::clamp(gain, 0, 0xFF));
+    changed = true;
+  }
+  ImGui::SameLine();
+  HelpMarker(
+      "Raw DSP GAIN byte. $00-$7F sets a fixed volume; $80-$FF selects a "
+      "linear or exponential ramp. Only used when ADSR is off.",
+      show_hover_details_);
 
   if (changed && on_edit_) {
     on_edit_();

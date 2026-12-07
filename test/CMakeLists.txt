@@ -969,6 +969,7 @@ if(YAZE_BUILD_TESTS)
     unit/zelda3/sprite_builder_test.cc
     unit/zelda3/sprite_value_init_test.cc
     unit/zelda3/music_parser_test.cc
+    unit/zelda3/music_editing_test.cc
     unit/zelda3/dungeon_component_unit_test.cc
     unit/zelda3/dungeon/draw_routine_symbology_test.cc
     unit/zelda3/dungeon/draw_routine_registry_ids_test.cc

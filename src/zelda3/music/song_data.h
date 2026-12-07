@@ -2,6 +2,7 @@
 #define YAZE_ZELDA3_MUSIC_SONG_DATA_H
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -194,6 +195,11 @@ struct Note {
   uint8_t duration = 0;           // Duration in ticks (quarter = 72)
   uint8_t velocity = 0;           // Optional articulation byte
   bool has_duration_prefix = false;  // True if duration byte precedes note
+  bool has_velocity_byte = false;    // True if that prefix carried a 2nd byte
+  // Duration and velocity as read from the ROM. While they still match, the
+  // serializer reproduces the note's original prefix bytes.
+  uint8_t source_duration = 0;
+  uint8_t source_velocity = 0;
 
   // Helper methods
   bool IsNote() const { return pitch >= kNoteMinPitch && pitch <= kNoteMaxPitch; }
@@ -291,6 +297,9 @@ struct TrackEvent {
 struct MusicTrack {
   std::vector<TrackEvent> events;
   uint16_t rom_address = 0;
+  // One past the last byte read from the ROM. Tracks other than channel 0
+  // often have no end marker: they stop where the pattern ends.
+  uint16_t rom_end = 0;
   uint16_t duration_ticks = 0;
   bool is_empty = true;
 
@@ -305,6 +314,11 @@ struct MusicTrack {
 
   // Remove event at index
   void RemoveEvent(size_t index);
+
+  /// Give events back-to-back ticks from their note durations, for tracks
+  /// built without tick positions (e.g. imported from ASM). Subroutine calls
+  /// count as zero length because their length is not known here.
+  void AssignSequentialTicks();
 };
 
 /**
@@ -339,6 +353,16 @@ struct MusicSong {
   uint16_t rom_address = 0;
   bool modified = false;
 
+  // Subroutines called by the song's tracks (command $EF), keyed by the ARAM
+  // address the calls use. They are written back with the song and their
+  // calls repointed. Events keep their original byte order: they are not
+  // retimed like pattern tracks.
+  std::map<uint16_t, MusicTrack> subroutines;
+
+  // Set when the song could not be read from the ROM. The song is shown empty
+  // and saving it is refused, so the original data is never overwritten.
+  std::string load_error;
+
   // Get total song duration in ticks
   uint32_t GetTotalDuration() const {
     uint32_t total = 0;
@@ -363,11 +387,14 @@ struct MusicInstrument {
   uint8_t sustain_rate = 0;  // Sustain rate (0-31)
   uint8_t gain = 0;          // Gain mode/value
   uint16_t pitch_mult = 0;   // Pitch multiplier
+  // ADSR1 bit 7. When clear, the DSP uses the GAIN register instead of the
+  // ADSR envelope.
+  bool use_adsr = true;
   std::string name;
 
   // Pack ADSR bytes (AD, SR format)
   uint8_t GetADByte() const {
-    return (attack & 0x0F) | ((decay & 0x07) << 4) | 0x80;
+    return (attack & 0x0F) | ((decay & 0x07) << 4) | (use_adsr ? 0x80 : 0x00);
   }
   uint8_t GetSRByte() const {
     return (sustain_rate & 0x1F) | ((sustain_level & 0x07) << 5);
@@ -377,8 +404,17 @@ struct MusicInstrument {
   void SetFromBytes(uint8_t ad, uint8_t sr) {
     attack = ad & 0x0F;
     decay = (ad >> 4) & 0x07;
+    use_adsr = (ad & 0x80) != 0;
     sustain_rate = sr & 0x1F;
     sustain_level = (sr >> 5) & 0x07;
+  }
+
+  /// The 6-byte N-SPC instrument record: sample, ADSR1, ADSR2, GAIN, and the
+  /// big-endian pitch multiplier.
+  std::array<uint8_t, 6> ToBytes() const {
+    return {sample_index, GetADByte(), GetSRByte(), gain,
+            static_cast<uint8_t>(pitch_mult >> 8),
+            static_cast<uint8_t>(pitch_mult & 0xFF)};
   }
 };
 
@@ -388,8 +424,14 @@ struct MusicInstrument {
 struct MusicSample {
   std::vector<int16_t> pcm_data;   // Decoded PCM (for display/editing)
   std::vector<uint8_t> brr_data;   // Encoded BRR (for ROM)
-  uint16_t loop_point = 0;         // Loop start in samples
+  // Loop start as a byte offset into brr_data (a multiple of 9, one BRR
+  // block per 16 samples). Only meaningful when `loops` is set.
+  uint16_t loop_point = 0;
   bool loops = false;
+  // Rate the sample was recorded or resampled at, when known (imports set
+  // it; ROM samples leave it 0). Informational, used for previews and WAV
+  // export.
+  int sample_rate = 0;
   std::string name;
 
   // Get duration in samples
@@ -465,12 +507,28 @@ inline const TrackEvent* MusicTrack::GetEventAtTick(uint16_t tick) const {
 }
 
 inline void MusicTrack::InsertEvent(TrackEvent event) {
+  // Commands go before a note on the same tick so they take effect for it;
+  // notes go after anything already on their tick.
+  const bool is_note = event.type == TrackEvent::Type::Note;
   auto it = events.begin();
-  while (it != events.end() && it->tick <= event.tick) {
+  while (it != events.end() &&
+         (it->tick < event.tick ||
+          (it->tick == event.tick &&
+           (is_note || it->type == TrackEvent::Type::Command)))) {
     ++it;
   }
   events.insert(it, event);
   is_empty = false;
+  CalculateDuration();
+}
+
+inline void MusicTrack::AssignSequentialTicks() {
+  uint16_t tick = 0;
+  for (auto& event : events) {
+    event.tick = tick;
+    if (event.type == TrackEvent::Type::Note)
+      tick = static_cast<uint16_t>(tick + event.note.duration);
+  }
   CalculateDuration();
 }
 

@@ -2,6 +2,7 @@
 #define YAZE_EDITOR_MUSIC_SAMPLE_EDITOR_VIEW_H
 
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "zelda3/music/music_bank.h"
@@ -45,10 +46,19 @@ class SampleEditorView {
   void DrawSampleList(MusicBank& bank);
   void DrawProperties(MusicSample& sample);
   void DrawWaveform(const MusicSample& sample);
+  void DrawImportControls(MusicBank& bank);
+  void ImportFromFile(MusicBank& bank, const std::string& path);
 
   // State
   int selected_sample_index_ = 0;
   bool show_hover_details_ = false;
+
+  // Import settings
+  int import_rate_choice_ = 0;  // index into kImportRates
+  bool import_normalize_ = true;
+  bool import_replace_selected_ = false;
+  std::string status_message_;
+  bool status_is_error_ = false;
 
   // Plot data
   std::vector<float> plot_x_;

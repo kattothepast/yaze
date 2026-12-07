@@ -172,6 +172,8 @@ class MusicEditor : public Editor {
   // New Data Model
   zelda3::music::MusicBank music_bank_;
   editor::music::TrackerView tracker_view_;
+  // Tracker for the selected song's window (or the shared one).
+  editor::music::TrackerView* ActiveTracker();
   editor::music::PianoRollView piano_roll_view_;
   editor::music::InstrumentEditorView instrument_editor_view_;
   editor::music::SampleEditorView sample_editor_view_;

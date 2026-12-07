@@ -131,14 +131,20 @@ void MusicEditor::Initialize() {
       [this](int index) { ImportSongFromAsm(index); });
   song_browser_view_.SetOnEdit([this]() { MarkMusicDirty(); });
 
-  instrument_editor_view_.SetOnEditCallback([this]() { MarkMusicDirty(); });
+  instrument_editor_view_.SetOnEditCallback([this]() {
+    music_bank_.MarkInstrumentsModified();
+    MarkMusicDirty();
+  });
   instrument_editor_view_.SetOnPreviewCallback([this](int index) {
     if (music_player_) {
       music_player_->PreviewInstrument(index);
     }
   });
 
-  sample_editor_view_.SetOnEditCallback([this]() { MarkMusicDirty(); });
+  sample_editor_view_.SetOnEditCallback([this]() {
+    music_bank_.MarkSamplesModified();
+    MarkMusicDirty();
+  });
   sample_editor_view_.SetOnPreviewCallback([this](int index) {
     if (music_player_) {
       music_player_->PreviewSample(index);
@@ -657,26 +663,29 @@ void MusicEditor::MarkMusicDirty() {
   music_dirty_ = true;
 }
 
+editor::music::TrackerView* MusicEditor::ActiveTracker() {
+  auto it = song_trackers_.find(current_song_index_);
+  if (it != song_trackers_.end() && it->second)
+    return it->second.get();
+  return &tracker_view_;
+}
+
 absl::Status MusicEditor::Cut() {
-  Copy();
-  // In a real implementation, this would delete the selected events
-  // TrackerView::DeleteSelection();
-  PushUndoState();
+  if (!ActiveTracker()->CutSelection(music_bank_.GetSong(current_song_index_)))
+    return absl::FailedPreconditionError("Nothing selected to cut");
   return absl::OkStatus();
 }
 
 absl::Status MusicEditor::Copy() {
-  // TODO: Serialize selected events to clipboard
-  // TrackerView should expose a GetSelection() method
-  return absl::UnimplementedError(
-      "Copy not yet implemented - clipboard support coming soon");
+  if (!ActiveTracker()->CopySelection(music_bank_.GetSong(current_song_index_)))
+    return absl::FailedPreconditionError("Nothing selected to copy");
+  return absl::OkStatus();
 }
 
 absl::Status MusicEditor::Paste() {
-  // TODO: Paste from clipboard
-  // Need to deserialize events and insert at cursor position
-  return absl::UnimplementedError(
-      "Paste not yet implemented - clipboard support coming soon");
+  if (!ActiveTracker()->PasteAtCursor(music_bank_.GetSong(current_song_index_)))
+    return absl::FailedPreconditionError("Nothing to paste here");
+  return absl::OkStatus();
 }
 
 absl::Status MusicEditor::Undo() {
@@ -711,6 +720,9 @@ void MusicEditor::PushUndoState(int song_index) {
   // Start a new pending undo - capture "before" state
   pending_undo_before_ = *song;
   pending_undo_song_index_ = song_index;
+  // Every song edit goes through here first; the save writes only songs
+  // flagged as modified. (Undo restores the flag with the snapshot.)
+  song->modified = true;
   MarkMusicDirty();
 }
 
@@ -858,6 +870,9 @@ void MusicEditor::DrawSongTrackerWindow(int song_index) {
     ImGui::TextDisabled(tr("Song not loaded"));
     return;
   }
+  // Copy/Cut/Paste act on the song window that has focus.
+  if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+    current_song_index_ = song_index;
 
   // Compact toolbar for this song window
   bool can_play = music_player_ && music_player_->IsAudioReady();
@@ -1650,10 +1665,15 @@ bool MusicEditor::ImportAsmBufferToSong(int song_index) {
   // Copy parsed song data to target song
   // Keep original name if import didn't provide one
   std::string original_name = song->name;
+  const uint16_t original_address = song->rom_address;
+  const uint8_t original_bank = song->bank;
   *song = result->song;
   if (song->name.empty()) {
     song->name = original_name;
   }
+  // The song still fills the same slot of the game's song table.
+  song->rom_address = original_address;
+  song->bank = original_bank;
   song->modified = true;
 
   LOG_INFO("MusicEditor", "Imported ASM to song '%s' (%d lines, %d bytes)",

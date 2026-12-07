@@ -6,6 +6,7 @@
 
 #include "absl/status/statusor.h"
 #include "rom/rom.h"
+#include "zelda3/music/brr_codec.h"
 #include "zelda3/music/song_data.h"
 #include "zelda3/music/spc_serializer.h"
 
@@ -43,6 +44,8 @@ constexpr uint32_t kSoundBankOffsets[] = {
  */
 class SpcParser {
  public:
+  static constexpr int kMaxPatternTicks = 50000;
+
   /**
    * @brief Context for parsing operations.
    */
@@ -55,6 +58,11 @@ class SpcParser {
     std::vector<uint16_t> visited_addresses;  // Prevent infinite loops
     int max_parse_depth = 100;
     int current_depth = 0;
+
+    // Channel note state. N-SPC keeps the duration and velocity set by the
+    // last prefix across subroutine calls and returns, so it carries over.
+    uint8_t duration = 0;
+    uint8_t velocity = 0;
   };
 
   // =========================================================================
@@ -93,6 +101,19 @@ class SpcParser {
   static absl::StatusOr<MusicTrack> ParseTrack(Rom& rom, uint16_t address,
                                                uint8_t bank,
                                                int max_ticks = 50000);
+
+  /**
+   * @brief Parse a track that starts with the channel's note state from an
+   * earlier pattern. N-SPC keeps the last duration/velocity per channel, and
+   * many vanilla tracks rely on it. @p duration and @p velocity are updated to
+   * the state the track leaves behind.
+   */
+  static absl::StatusOr<MusicTrack> ParseTrackWithState(Rom& rom,
+                                                        uint16_t address,
+                                                        uint8_t bank,
+                                                        uint8_t* duration,
+                                                        uint8_t* velocity,
+                                                        int max_ticks = 50000);
 
   // =========================================================================
   // Address Resolution
@@ -138,7 +159,9 @@ class SpcParser {
    * @brief Check if a byte is a note pitch.
    */
   static bool IsNotePitch(uint8_t byte) {
-    return byte >= kNoteMinPitch && byte <= kNoteRest;
+    // $80-$C7 notes, $C8 tie, $C9 rest, $CA-$DF percussion notes: all of
+    // them play for the current duration.
+    return byte >= kNoteMinPitch && byte < 0xE0;
   }
 
   /**
@@ -161,38 +184,6 @@ class SpcParser {
   static absl::StatusOr<int> ParseSubroutine(ParseContext& ctx,
                                              uint16_t address, int repeat_count,
                                              int remaining_ticks);
-};
-
-/**
- * @brief BRR sample encoder/decoder.
- *
- * Handles conversion between PCM audio and the SNES BRR format.
- */
-class BrrCodec {
- public:
-  /**
-   * @brief Decode BRR data to PCM samples.
-   * @param brr_data The BRR-encoded data.
-   * @param loop_start Receives the loop start point.
-   * @return Decoded 16-bit PCM samples.
-   */
-  static std::vector<int16_t> Decode(const std::vector<uint8_t>& brr_data,
-                                     int* loop_start = nullptr);
-
-  /**
-   * @brief Encode PCM samples to BRR format.
-   * @param pcm_data The source PCM samples.
-   * @param loop_start Loop start point (-1 for no loop).
-   * @return BRR-encoded data.
-   */
-  static std::vector<uint8_t> Encode(const std::vector<int16_t>& pcm_data,
-                                     int loop_start = -1);
-
- private:
-  // Filter coefficients for BRR decoding
-  static constexpr int kFilter1[4] = {0, 15, 61, 115};
-  static constexpr int kFilter2[4] = {0, 4, 5, 6};
-  static constexpr int kFilter3[4] = {0, 0, 15, 13};
 };
 
 }  // namespace music

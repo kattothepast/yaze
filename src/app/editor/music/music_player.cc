@@ -763,6 +763,27 @@ void MusicPlayer::UploadSoundBankFromRom(uint32_t rom_offset) {
   }
 }
 
+bool MusicPlayer::UploadPreviewSong(const zelda3::music::MusicSong& song) {
+  // Song 1's table entry at $D000 points just past itself at the song.
+  const uint16_t table = zelda3::music::kSongTableAram;
+  const uint16_t base = static_cast<uint16_t>(table + 2);
+  auto result = zelda3::music::SpcSerializer::SerializeSong(song, base);
+  if (!result.ok()) {
+    LOG_ERROR("MusicPlayer", "Failed to serialize song: %s",
+              std::string(result.status().message()).c_str());
+    return false;
+  }
+  std::vector<uint8_t> upload;
+  upload.reserve(result->data.size() + 2);
+  upload.push_back(base & 0xFF);
+  upload.push_back(base >> 8);
+  upload.insert(upload.end(), result->data.begin(), result->data.end());
+  UploadSongToAram(upload, table);
+  // The bank's own songs were overwritten; reload it before playing one.
+  current_spc_bank_ = 0xFF;
+  return true;
+}
+
 void MusicPlayer::UploadSongToAram(const std::vector<uint8_t>& data,
                                    uint16_t aram_address) {
   if (!emulator_ || data.empty())
@@ -788,7 +809,7 @@ int MusicPlayer::GetSongIndexInBank(int song_id, uint8_t bank) const {
     case 0:
       return song_id - 1;
     case 1:
-      return song_id - 12;
+      return song_id - 16;
     case 2:
       return song_id - 32;
     default:
@@ -970,18 +991,11 @@ void MusicPlayer::PreviewSegment(const zelda3::music::MusicSong& song,
   temp_song.name = "Preview Segment";
   temp_song.bank = song.bank;
   temp_song.segments.push_back(song.segments[segment_index]);
+  temp_song.subroutines = song.subroutines;  // its calls need them
   temp_song.loop_point = -1;
 
-  uint16_t base_aram = zelda3::music::kSongTableAram;
-  auto result =
-      zelda3::music::SpcSerializer::SerializeSong(temp_song, base_aram);
-  if (!result.ok()) {
-    LOG_ERROR("MusicPlayer", "Failed to serialize segment: %s",
-              result.status().message().data());
+  if (!UploadPreviewSong(temp_song))
     return;
-  }
-
-  UploadSongToAram(result->data, result->base_address);
 
   auto& apu = emulator_->snes().apu();
   preview_segment_trigger_ ^= 0x01;
@@ -1146,17 +1160,9 @@ void MusicPlayer::PreviewCustomSong(int song_index) {
 
   LOG_INFO("MusicPlayer", "Previewing custom song: %s", song->name.c_str());
 
-  // Serialize the modified song from memory
-  uint16_t base_aram = zelda3::music::kSongTableAram;
-  auto result = zelda3::music::SpcSerializer::SerializeSong(*song, base_aram);
-  if (!result.ok()) {
-    LOG_ERROR("MusicPlayer", "Failed to serialize song: %s",
-              result.status().message().data());
+  // Serialize the modified song from memory and play it as song 1.
+  if (!UploadPreviewSong(*song))
     return;
-  }
-
-  // Upload serialized song data to APU RAM
-  UploadSongToAram(result->data, result->base_address);
 
   auto& apu = emulator_->snes().apu();
 

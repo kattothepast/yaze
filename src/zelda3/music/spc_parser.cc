@@ -1,6 +1,7 @@
 #include "zelda3/music/spc_parser.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 #include "absl/strings/str_format.h"
@@ -46,17 +47,26 @@ absl::StatusOr<MusicSong> SpcParser::ParseSong(Rom& rom, uint16_t address,
     // Check for end marker (value < 256 indicates end or loop)
     if (segment_ptr < 256) {
       if (segment_ptr > 0) {
-        // This is a loop indicator
-        // Next word is the loop target segment pointer
+        // Jump: the next word is an address inside this pattern list.
+        // $80-$FF jumps always; $01-$7F is a counted jump, which no vanilla
+        // song uses and the editor cannot represent.
+        if (segment_ptr < 0x80) {
+          return absl::UnimplementedError(absl::StrFormat(
+              "Song at $%04X uses a counted pattern jump, which is not "
+              "supported",
+              address));
+        }
         if (offset + 3 < static_cast<size_t>(data_length)) {
           uint16_t loop_target =
               song_data[offset + 2] | (song_data[offset + 3] << 8);
-          // Find which segment this loops to
-          for (size_t i = 0; i < segment_addresses.size(); ++i) {
-            if (segment_addresses[i] == loop_target) {
-              song.loop_point = static_cast<int>(i);
-              break;
-            }
+          const int index = (static_cast<int>(loop_target) - address) / 2;
+          if (loop_target >= address && (loop_target - address) % 2 == 0 &&
+              index < static_cast<int>(segment_addresses.size())) {
+            song.loop_point = index;
+          } else {
+            return absl::UnimplementedError(absl::StrFormat(
+                "Song at $%04X jumps to $%04X, outside its pattern list",
+                address, loop_target));
           }
         }
       }
@@ -66,6 +76,10 @@ absl::StatusOr<MusicSong> SpcParser::ParseSong(Rom& rom, uint16_t address,
     segment_addresses.push_back(segment_ptr);
     offset += 2;
   }
+
+  // Note state carried per channel from one pattern to the next.
+  std::array<uint8_t, 8> channel_duration{};
+  std::array<uint8_t, 8> channel_velocity{};
 
   // Parse each segment
   for (uint16_t seg_addr : segment_addresses) {
@@ -79,7 +93,11 @@ absl::StatusOr<MusicSong> SpcParser::ParseSong(Rom& rom, uint16_t address,
       continue;
     }
 
-    // Each segment has 8 track pointers (16 bytes)
+    // Each segment has 8 track pointers (16 bytes). The pattern ends when
+    // channel 0 reaches its end marker; the other channels just stop being
+    // read, so their tracks often have no marker of their own and run on
+    // into whatever follows. Read them only up to channel 0's length.
+    int pattern_ticks = kMaxPatternTicks;
     for (int ch = 0; ch < 8; ++ch) {
       uint16_t track_addr = seg_data[ch * 2] | (seg_data[ch * 2 + 1] << 8);
 
@@ -88,16 +106,53 @@ absl::StatusOr<MusicSong> SpcParser::ParseSong(Rom& rom, uint16_t address,
         continue;
       }
 
-      auto track_result = ParseTrack(rom, track_addr, bank);
-      if (track_result.ok()) {
-        segment.tracks[ch] = std::move(*track_result);
-      } else {
-        // Mark as empty on error
-        segment.tracks[ch].is_empty = true;
+      auto track_result =
+          ParseTrackWithState(rom, track_addr, bank, &channel_duration[ch],
+                              &channel_velocity[ch],
+                              ch == 0 ? kMaxPatternTicks : pattern_ticks);
+      if (ch == 0 && track_result.ok())
+        pattern_ticks = track_result->duration_ticks;
+      if (!track_result.ok()) {
+        return absl::DataLossError(absl::StrFormat(
+            "Song at $%04X: track $%04X: %s", address, track_addr,
+            track_result.status().message()));
       }
+      segment.tracks[ch] = std::move(*track_result);
     }
 
     song.segments.push_back(std::move(segment));
+  }
+
+  // Keep every subroutine the song calls so it can be written back with the
+  // song. N-SPC subroutines do not nest, but follow calls inside them anyway.
+  std::vector<uint16_t> pending;
+  auto collect_calls = [&](const MusicTrack& track) {
+    for (const auto& event : track.events) {
+      if (event.type == TrackEvent::Type::Command &&
+          event.command.opcode == 0xEF) {
+        const uint16_t target = event.command.GetSubroutineAddress();
+        if (!song.subroutines.count(target))
+          pending.push_back(target);
+      }
+    }
+  };
+  for (const auto& segment : song.segments) {
+    for (const auto& track : segment.tracks)
+      collect_calls(track);
+  }
+  while (!pending.empty()) {
+    const uint16_t target = pending.back();
+    pending.pop_back();
+    if (song.subroutines.count(target))
+      continue;
+    auto sub = ParseTrack(rom, target, bank);
+    if (!sub.ok()) {
+      return absl::DataLossError(
+          absl::StrFormat("Song at $%04X: subroutine $%04X: %s", address,
+                          target, sub.status().message()));
+    }
+    collect_calls(*sub);
+    song.subroutines.emplace(target, std::move(*sub));
   }
 
   return song;
@@ -153,6 +208,25 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrack(Rom& rom, uint16_t address,
   return ParseTrackInternal(ctx, address, max_ticks);
 }
 
+absl::StatusOr<MusicTrack> SpcParser::ParseTrackWithState(
+    Rom& rom, uint16_t address, uint8_t bank, uint8_t* duration,
+    uint8_t* velocity, int max_ticks) {
+  ParseContext ctx;
+  ctx.rom = &rom;
+  ctx.current_bank = bank;
+  ctx.bank_offset = kSoundBankOffsets[bank % 4];
+  ctx.duration = duration ? *duration : 0;
+  ctx.velocity = velocity ? *velocity : 0;
+  auto result = ParseTrackInternal(ctx, address, max_ticks);
+  if (result.ok()) {
+    if (duration)
+      *duration = ctx.duration;
+    if (velocity)
+      *velocity = ctx.velocity;
+  }
+  return result;
+}
+
 absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
                                                          uint16_t address,
                                                          int max_ticks) {
@@ -194,8 +268,10 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
   track.is_empty = false;
 
   uint16_t current_tick = 0;
-  uint8_t current_duration = 0;
-  uint8_t current_velocity = 0;
+  uint8_t current_duration = ctx.duration;
+  uint8_t current_velocity = ctx.velocity;
+  bool pending_prefix = false;
+  bool pending_velocity = false;
   size_t pos = 0;
 
   while (pos < static_cast<size_t>(data_length) && current_tick < max_ticks) {
@@ -204,19 +280,23 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
     // End of track
     if (byte == kTrackEnd) {
       track.events.push_back(TrackEvent::MakeEnd(current_tick));
+      ++pos;  // the end marker is part of the track
       break;
     }
 
     // Duration byte (< 0x80)
     if (IsDuration(byte)) {
       current_duration = byte;
+      pending_prefix = true;
+      pending_velocity = false;
       ++pos;
 
       // Check for velocity byte
       if (pos < static_cast<size_t>(data_length)) {
         uint8_t next = track_data[pos];
-        if (IsDuration(next)) {
+        if (IsDuration(next) && next != kTrackEnd) {
           current_velocity = next;
+          pending_velocity = true;
           ++pos;
         }
       }
@@ -232,14 +312,17 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
       event.note.pitch = byte;
       event.note.duration = current_duration;
       event.note.velocity = current_velocity;
-      event.note.has_duration_prefix = true;
+      event.note.has_duration_prefix = pending_prefix;
+      event.note.has_velocity_byte = pending_velocity;
+      event.note.source_duration = current_duration;
+      event.note.source_velocity = current_velocity;
+      pending_prefix = pending_velocity = false;
 
       track.events.push_back(event);
 
-      // Only advance time for notes and rests, not ties
-      if (byte != kNoteTie) {
-        current_tick += current_duration;
-      }
+      // Notes, rests and ties each wait one duration (a tie holds the
+      // previous note for that long).
+      current_tick += current_duration;
 
       ++pos;
       continue;
@@ -270,11 +353,16 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
         uint16_t sub_addr = event.command.GetSubroutineAddress();
         uint8_t repeat = event.command.GetSubroutineRepeatCount();
 
-        // Parse subroutine to calculate duration
+        // Parse subroutine to calculate duration. It runs with this
+        // channel's note state and leaves its own behind.
+        ctx.duration = current_duration;
+        ctx.velocity = current_velocity;
         auto sub_result =
             ParseSubroutine(ctx, sub_addr, repeat, max_ticks - current_tick);
         if (sub_result.ok()) {
           current_tick += *sub_result;
+          current_duration = ctx.duration;
+          current_velocity = ctx.velocity;
         }
       }
 
@@ -287,6 +375,9 @@ absl::StatusOr<MusicTrack> SpcParser::ParseTrackInternal(ParseContext& ctx,
   }
 
   track.CalculateDuration();
+  track.rom_end = static_cast<uint16_t>(address + pos);
+  ctx.duration = current_duration;
+  ctx.velocity = current_velocity;
   --ctx.current_depth;
   return track;
 }
@@ -298,15 +389,23 @@ absl::StatusOr<int> SpcParser::ParseSubroutine(ParseContext& ctx,
   if (repeat_count == 0)
     return 0;
 
-  // Parse the subroutine track once
-  auto track_result =
-      ParseTrackInternal(ctx, address, remaining_ticks / repeat_count);
-  if (!track_result.ok()) {
-    return track_result.status();
+  // Only the call chain counts as circular: the same subroutine may be called
+  // any number of times from one track.
+  const auto visited = ctx.visited_addresses;
+  int total = 0;
+  for (int i = 0; i < repeat_count && total < remaining_ticks; ++i) {
+    // Each pass starts from the note state the last one left.
+    auto track_result =
+        ParseTrackInternal(ctx, address, remaining_ticks - total);
+    ctx.visited_addresses = visited;
+    if (!track_result.ok()) {
+      return track_result.status();
+    }
+    if (track_result->duration_ticks == 0)
+      break;  // nothing more will change
+    total += track_result->duration_ticks;
   }
-
-  // Total duration is track duration * repeat count
-  return static_cast<int>(track_result->duration_ticks) * repeat_count;
+  return total;
 }
 
 uint32_t SpcParser::SpcAddressToRomOffset(Rom& rom, uint16_t spc_address,
@@ -416,226 +515,6 @@ const uint8_t* SpcParser::GetSpcData(Rom& rom, uint16_t spc_address,
   }
 
   return rom.data() + rom_offset;
-}
-
-// =============================================================================
-// BrrCodec Implementation
-// =============================================================================
-
-std::vector<int16_t> BrrCodec::Decode(const std::vector<uint8_t>& brr_data,
-                                      int* loop_start) {
-  std::vector<int16_t> pcm;
-
-  if (brr_data.size() < 9) {
-    return pcm;
-  }
-
-  int prev1 = 0, prev2 = 0;
-
-  for (size_t block = 0; block < brr_data.size(); block += 9) {
-    if (block + 9 > brr_data.size())
-      break;
-
-    uint8_t header = brr_data[block];
-    int range = (header >> 4) & 0x0F;
-    int filter = (header >> 2) & 0x03;
-    bool end = (header & 0x01) != 0;
-    bool loop = (header & 0x02) != 0;
-
-    for (int i = 0; i < 8; ++i) {
-      uint8_t byte = brr_data[block + 1 + i];
-
-      for (int nibble = 0; nibble < 2; ++nibble) {
-        int sample = (nibble == 0) ? (byte >> 4) : (byte & 0x0F);
-
-        // Sign extend
-        if (sample >= 8)
-          sample -= 16;
-
-        // Apply range
-        sample <<= range;
-
-        // Apply filter
-        switch (filter) {
-          case 1:
-            sample += (prev1 * kFilter1[1]) >> kFilter2[1];
-            break;
-          case 2:
-            sample += (prev1 * kFilter1[2]) >> kFilter2[2];
-            sample -= (prev2 * kFilter3[2]) >> 4;
-            break;
-          case 3:
-            sample += (prev1 * kFilter1[3]) >> kFilter2[3];
-            sample -= (prev2 * kFilter3[3]) >> 4;
-            break;
-        }
-
-        // Clamp
-        if (sample > 0x7FFF)
-          sample = 0x7FFF;
-        if (sample < -0x8000)
-          sample = -0x8000;
-
-        pcm.push_back(static_cast<int16_t>(sample));
-
-        prev2 = prev1;
-        prev1 = sample;
-      }
-    }
-
-    if (end) {
-      if (loop && loop_start) {
-        // Loop point would need to be calculated from the source BRR
-        *loop_start = 0;  // Placeholder
-      }
-      break;
-    }
-  }
-
-  return pcm;
-}
-
-std::vector<uint8_t> BrrCodec::Encode(const std::vector<int16_t>& pcm_data,
-                                      int loop_start) {
-  std::vector<uint8_t> brr;
-
-  // Pad to multiple of 16 samples
-  std::vector<int16_t> padded = pcm_data;
-  while (padded.size() % 16 != 0) {
-    padded.push_back(0);
-  }
-
-  int prev1 = 0, prev2 = 0;
-
-  for (size_t i = 0; i < padded.size(); i += 16) {
-    // Find best range and filter for this block
-    int best_range = 0;
-    int best_filter = 0;
-    int best_error = INT_MAX;
-
-    for (int range = 0; range < 13; ++range) {
-      for (int filter = 0; filter < 4; ++filter) {
-        int error = 0;
-        int p1 = prev1, p2 = prev2;
-
-        for (int j = 0; j < 16; ++j) {
-          int sample = padded[i + j];
-
-          // Apply inverse filter
-          int predicted = 0;
-          switch (filter) {
-            case 1:
-              predicted = (p1 * kFilter1[1]) >> kFilter2[1];
-              break;
-            case 2:
-              predicted = (p1 * kFilter1[2]) >> kFilter2[2];
-              predicted -= (p2 * kFilter3[2]) >> 4;
-              break;
-            case 3:
-              predicted = (p1 * kFilter1[3]) >> kFilter2[3];
-              predicted -= (p2 * kFilter3[3]) >> 4;
-              break;
-          }
-
-          int diff = sample - predicted;
-          int encoded = (diff >> range);
-
-          // Clamp to 4 bits
-          if (encoded > 7)
-            encoded = 7;
-          if (encoded < -8)
-            encoded = -8;
-
-          // Reconstruct
-          int reconstructed = (encoded << range) + predicted;
-          error += (sample - reconstructed) * (sample - reconstructed);
-
-          p2 = p1;
-          p1 = reconstructed;
-        }
-
-        if (error < best_error) {
-          best_error = error;
-          best_range = range;
-          best_filter = filter;
-        }
-      }
-    }
-
-    // Encode block with best parameters
-    uint8_t header = (best_range << 4) | (best_filter << 2);
-    if (i + 16 >= padded.size()) {
-      header |= 0x01;  // End flag
-      if (loop_start >= 0) {
-        header |= 0x02;  // Loop flag
-      }
-    }
-
-    brr.push_back(header);
-
-    for (int j = 0; j < 8; ++j) {
-      int s1 = padded[i + j * 2];
-      int s2 = padded[i + j * 2 + 1];
-
-      // Apply inverse filter and encode
-      int predicted1 = 0, predicted2 = 0;
-      switch (best_filter) {
-        case 1:
-          predicted1 = (prev1 * kFilter1[1]) >> kFilter2[1];
-          break;
-        case 2:
-          predicted1 = (prev1 * kFilter1[2]) >> kFilter2[2];
-          predicted1 -= (prev2 * kFilter3[2]) >> 4;
-          break;
-        case 3:
-          predicted1 = (prev1 * kFilter1[3]) >> kFilter2[3];
-          predicted1 -= (prev2 * kFilter3[3]) >> 4;
-          break;
-      }
-
-      int enc1 = ((s1 - predicted1) >> best_range);
-      if (enc1 > 7)
-        enc1 = 7;
-      if (enc1 < -8)
-        enc1 = -8;
-      enc1 &= 0x0F;
-
-      int reconstructed1 =
-          (((enc1 >= 8) ? enc1 - 16 : enc1) << best_range) + predicted1;
-      prev2 = prev1;
-      prev1 = reconstructed1;
-
-      switch (best_filter) {
-        case 1:
-          predicted2 = (prev1 * kFilter1[1]) >> kFilter2[1];
-          break;
-        case 2:
-          predicted2 = (prev1 * kFilter1[2]) >> kFilter2[2];
-          predicted2 -= (prev2 * kFilter3[2]) >> 4;
-          break;
-        case 3:
-          predicted2 = (prev1 * kFilter1[3]) >> kFilter2[3];
-          predicted2 -= (prev2 * kFilter3[3]) >> 4;
-          break;
-      }
-
-      int enc2 = ((s2 - predicted2) >> best_range);
-      if (enc2 > 7)
-        enc2 = 7;
-      if (enc2 < -8)
-        enc2 = -8;
-      enc2 &= 0x0F;
-
-      int reconstructed2 =
-          (((enc2 >= 8) ? enc2 - 16 : enc2) << best_range) + predicted2;
-      prev2 = prev1;
-      prev1 = reconstructed2;
-
-      brr.push_back((enc1 << 4) | enc2);
-    }
-  }
-
-  return brr;
 }
 
 }  // namespace music

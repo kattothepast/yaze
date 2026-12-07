@@ -197,15 +197,172 @@ void TrackerView::DrawToolbar(MusicSong* song) {
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip(tr("Toggle hover cell details (hold Alt to peek)"));
   }
+
+  DrawSegmentControls(song);
+}
+
+MusicSegment* TrackerView::CurrentSegment(MusicSong* song) {
+  if (song->segments.empty())
+    song->segments.emplace_back();
+  current_segment_ = std::clamp(current_segment_, 0,
+                                static_cast<int>(song->segments.size()) - 1);
+  return &song->segments[current_segment_];
+}
+
+void TrackerView::DrawSegmentControls(MusicSong* song) {
+  const int count = static_cast<int>(song->segments.size());
+  CurrentSegment(song);
+  auto TriggerEdit = [this]() {
+    if (on_edit_)
+      on_edit_();
+  };
+
+  ImGui::TextUnformatted(tr("Pattern"));
+  ImGui::SameLine();
+  {
+    gui::ItemWidthScope width_scope(150);
+    auto label = [&](int i) {
+      return absl::StrFormat("%d / %d%s", i + 1, count,
+                             song->loop_point == i ? " (loop)" : "");
+    };
+    if (ImGui::BeginCombo("##TrackerPattern",
+                          label(current_segment_).c_str())) {
+      for (int i = 0; i < count; ++i) {
+        if (ImGui::Selectable(label(i).c_str(), i == current_segment_))
+          current_segment_ = i;
+      }
+      ImGui::EndCombo();
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button(ICON_MD_ADD "##AddPattern")) {
+    TriggerEdit();
+    MusicSegment segment;
+    for (auto& track : segment.tracks) {
+      track.is_empty = true;
+      track.events.clear();
+    }
+    song->segments.insert(song->segments.begin() + current_segment_ + 1,
+                          std::move(segment));
+    if (song->loop_point > current_segment_)
+      ++song->loop_point;
+    ++current_segment_;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(tr("Add an empty pattern after this one"));
+  ImGui::SameLine();
+  if (ImGui::Button(ICON_MD_CONTENT_COPY "##DupPattern")) {
+    TriggerEdit();
+    MusicSegment copy = song->segments[current_segment_];
+    song->segments.insert(song->segments.begin() + current_segment_ + 1,
+                          std::move(copy));
+    if (song->loop_point > current_segment_)
+      ++song->loop_point;
+    ++current_segment_;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(tr("Duplicate this pattern"));
+  ImGui::SameLine();
+  {
+    gui::DisabledScope disabled(count <= 1);
+    if (ImGui::Button(ICON_MD_DELETE "##DelPattern")) {
+      TriggerEdit();
+      song->segments.erase(song->segments.begin() + current_segment_);
+      if (song->loop_point > current_segment_)
+        --song->loop_point;
+      else if (song->loop_point == current_segment_)
+        song->loop_point = std::min(
+            song->loop_point, static_cast<int>(song->segments.size()) - 1);
+      current_segment_ = std::min(current_segment_,
+                                  static_cast<int>(song->segments.size()) - 1);
+    }
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip(tr("Delete this pattern"));
+  ImGui::SameLine();
+  bool loops_here = song->loop_point == current_segment_;
+  if (ImGui::Checkbox(tr("Loop here"), &loops_here)) {
+    TriggerEdit();
+    song->loop_point = loops_here ? current_segment_ : -1;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip(
+        tr("After the last pattern, jump back to this one. With no loop "
+           "point the song stops."));
+}
+
+EventClip& TrackerView::Clipboard() {
+  static EventClip clip;
+  return clip;
+}
+
+bool TrackerView::SelectedRange(CellRange* range) const {
+  if (selected_row_ < 0 || selected_col_ < 1 || selected_col_ > 8)
+    return false;
+  int row_start = selected_row_, row_end = selected_row_;
+  int col_start = selected_col_, col_end = selected_col_;
+  if (selection_anchor_row_ != -1 && selection_anchor_col_ != -1) {
+    row_start = std::min(selected_row_, selection_anchor_row_);
+    row_end = std::max(selected_row_, selection_anchor_row_);
+    col_start = std::clamp(std::min(selected_col_, selection_anchor_col_), 1, 8);
+    col_end = std::clamp(std::max(selected_col_, selection_anchor_col_), 1, 8);
+  }
+  const long begin = static_cast<long>(row_start) * ticks_per_row_;
+  const long end = static_cast<long>(row_end + 1) * ticks_per_row_;
+  if (begin > 0xFFFF)
+    return false;
+  range->first_channel = col_start - 1;
+  range->last_channel = col_end - 1;
+  range->tick_begin = static_cast<uint16_t>(begin);
+  range->tick_end = static_cast<uint16_t>(std::min<long>(end, 0xFFFF));
+  return true;
+}
+
+bool TrackerView::CopySelection(MusicSong* song) {
+  CellRange range;
+  if (!song || !SelectedRange(&range))
+    return false;
+  Clipboard() = CopyEvents(*CurrentSegment(song), range.first_channel,
+                           range.last_channel, range.tick_begin,
+                           range.tick_end);
+  return true;
+}
+
+bool TrackerView::CutSelection(MusicSong* song) {
+  CellRange range;
+  if (!song || !SelectedRange(&range))
+    return false;
+  CopySelection(song);
+  if (on_edit_)
+    on_edit_();
+  ClearEvents(*CurrentSegment(song), range.first_channel, range.last_channel,
+              range.tick_begin, range.tick_end);
+  return true;
+}
+
+bool TrackerView::PasteAtCursor(MusicSong* song) {
+  if (!song || Clipboard().empty() || selected_row_ < 0 || selected_col_ < 1 ||
+      selected_col_ > 8) {
+    return false;
+  }
+  const long tick = static_cast<long>(selected_row_) * ticks_per_row_;
+  if (tick > 0xFFFF)
+    return false;
+  if (on_edit_)
+    on_edit_();
+  auto status = PasteEvents(*CurrentSegment(song), Clipboard(),
+                            selected_col_ - 1, static_cast<uint16_t>(tick));
+  if (!status.ok())
+    return false;
+  selection_anchor_row_ = selection_anchor_col_ = -1;
+  return true;
 }
 
 void TrackerView::DrawGrid(MusicSong* song, const MusicBank* bank) {
   if (song->segments.empty())
     return;
 
-  // Use the first segment for now (TODO: Handle multiple segments)
-  // Non-const reference to allow editing
-  auto& segment = song->segments[0];
+  auto& segment = *CurrentSegment(song);
   uint32_t duration = segment.GetDuration();
 
   // Table setup: Row number + 8 Channels
@@ -662,7 +819,7 @@ void TrackerView::HandleKeyboardInput(MusicSong* song) {
     return;
   int ch = selected_col_ - 1;
 
-  auto& track = song->segments[0].tracks[ch];
+  auto& track = CurrentSegment(song)->tracks[ch];
   int tick = selected_row_ * ticks_per_row_;
 
   // Helper to trigger undo
@@ -751,7 +908,7 @@ void TrackerView::HandleKeyboardInput(MusicSong* song) {
       int tick_end = (row_end + 1) * ticks_per_row_;
 
       // Delete events in each selected channel within the tick range
-      auto& segment = song->segments[0];
+      auto& segment = *CurrentSegment(song);
       for (int c = col_start; c <= col_end; ++c) {
         int ch_idx = c - 1;
         if (ch_idx < 0 || ch_idx >= 8)
@@ -832,7 +989,7 @@ void TrackerView::HandleEditShortcuts(MusicSong* song) {
     return;
 
   int ch = selected_col_ - 1;
-  auto& track = song->segments[0].tracks[ch];
+  auto& track = CurrentSegment(song)->tracks[ch];
   int tick = selected_row_ * ticks_per_row_;
 
   auto TriggerEdit = [this]() {
@@ -859,8 +1016,8 @@ void TrackerView::HandleEditShortcuts(MusicSong* song) {
     track.InsertEvent(cmd);
   }
 
-  // Insert Channel Volume (Cmd+V)
-  if (primary_only && ImGui::IsKeyPressed(ImGuiKey_V)) {
+  // Insert Channel Volume (Alt+V; Ctrl+V is Paste)
+  if (alt_only && ImGui::IsKeyPressed(ImGuiKey_V)) {
     TriggerEdit();
     TrackEvent cmd = TrackEvent::MakeCommand(tick, 0xED, 0x7F);
     track.InsertEvent(cmd);

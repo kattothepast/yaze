@@ -3,6 +3,7 @@
 
 #include <functional>
 
+#include "zelda3/music/event_clipboard.h"
 #include "zelda3/music/music_bank.h"
 #include "zelda3/music/song_data.h"
 
@@ -37,6 +38,17 @@ class TrackerView {
     on_edit_ = callback;
   }
 
+  // Clipboard for the selected cells (or the cell under the cursor). The
+  // clipboard is shared by every tracker view. Each returns false when there
+  // was nothing to do.
+  bool CopySelection(MusicSong* song);
+  bool CutSelection(MusicSong* song);
+  bool PasteAtCursor(MusicSong* song);
+  bool HasClipboard() const { return !Clipboard().empty(); }
+
+  int current_segment() const { return current_segment_; }
+  void SetCurrentSegment(int index) { current_segment_ = index; }
+
   int selected_row() const { return selected_row_; }
   int selected_col() const { return selected_col_; }
   void SetSelection(int row, int col);
@@ -53,6 +65,19 @@ class TrackerView {
   void DrawChannelHeader(int channel_idx);
   void DrawEventCell(MusicTrack& track, int event_index, int channel_idx,
                      uint16_t tick, const MusicBank* bank);
+
+  // Pattern being edited (clamped to the song's patterns when used).
+  MusicSegment* CurrentSegment(MusicSong* song);
+  void DrawSegmentControls(MusicSong* song);
+  // Selected channels (0-7) and ticks [begin, end).
+  struct CellRange {
+    int first_channel, last_channel;
+    uint16_t tick_begin, tick_end;
+  };
+  bool SelectedRange(CellRange* range) const;
+  static EventClip& Clipboard();
+
+  int current_segment_ = 0;
 
   // State
   int current_tick_ = 0;

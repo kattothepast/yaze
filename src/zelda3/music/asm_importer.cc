@@ -42,6 +42,14 @@ absl::StatusOr<AsmParseResult> AsmImporter::ImportSong(
     }
   }
 
+  // ASM has no tick positions; derive them from the note durations.
+  for (auto& segment : result.song.segments) {
+    for (auto& track : segment.tracks) {
+      if (!track.events.empty())
+        track.AssignSequentialTicks();
+    }
+  }
+
   // Finalize song metadata
   if (!state.song_label.empty()) {
     result.song.name = state.song_label;

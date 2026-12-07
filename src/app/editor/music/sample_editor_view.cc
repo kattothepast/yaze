@@ -2,6 +2,7 @@
 #include "util/i18n/tr.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -10,10 +11,12 @@
 #include "app/gui/core/icons.h"
 #include "app/gui/core/style_guard.h"
 #include "app/gui/core/theme_manager.h"
+#include "app/gui/core/ui_helpers.h"
 #include "app/gui/plots/implot_support.h"
 #include "app/gui/widgets/centered_icon_button.h"
 #include "imgui/imgui.h"
 #include "implot.h"
+#include "util/file_util.h"
 #include "zelda3/music/spc_parser.h"
 
 namespace yaze {
@@ -65,23 +68,143 @@ void SampleEditorView::Draw(MusicBank& bank) {
   ImGui::EndChild();
 }
 
-void SampleEditorView::DrawSampleList(MusicBank& bank) {
-  if (ImGui::Button(tr("Import WAV/BRR"))) {
-    // TODO: Implement file dialog for BRR import
-    // For now, we simulate an import with a dummy sine wave
-    auto result = bank.ImportSampleFromWav("dummy.wav", "New Sample");
-    if (result.ok()) {
-      selected_sample_index_ = result.value();
-      if (on_edit_)
-        on_edit_();
+namespace {
+// Import rates offered in the UI. 0 keeps the source rate (capped at 32 kHz).
+constexpr int kImportRates[] = {0, 32000, 16000, 12000, 8000};
+constexpr const char* kImportRateLabels[] = {"Source rate (max 32 kHz)",
+                                             "32000 Hz", "16000 Hz",
+                                             "12000 Hz", "8000 Hz"};
+
+bool HasExtension(const std::string& path, const char* ext) {
+  const size_t n = std::strlen(ext);
+  if (path.size() < n)
+    return false;
+  for (size_t i = 0; i < n; ++i) {
+    if (std::tolower(static_cast<unsigned char>(path[path.size() - n + i])) !=
+        ext[i])
+      return false;
+  }
+  return true;
+}
+
+std::string StemOf(const std::string& path) {
+  const size_t slash = path.find_last_of("/\\");
+  std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+  const size_t dot = name.find_last_of('.');
+  return dot == std::string::npos ? name : name.substr(0, dot);
+}
+}  // namespace
+
+void SampleEditorView::ImportFromFile(MusicBank& bank,
+                                      const std::string& path) {
+  const int replace =
+      import_replace_selected_ &&
+              selected_sample_index_ >= 0 &&
+              selected_sample_index_ < static_cast<int>(bank.GetSampleCount())
+          ? selected_sample_index_
+          : -1;
+  absl::StatusOr<int> result;
+  if (HasExtension(path, ".brr")) {
+    result = bank.ImportSampleFromBrr(path, StemOf(path), replace);
+  } else {
+    MusicBank::SampleImportOptions options;
+    options.target_rate = kImportRates[import_rate_choice_];
+    options.normalize = import_normalize_;
+    options.replace_index = replace;
+    result = bank.ImportSampleFromWav(path, StemOf(path), options);
+  }
+  if (!result.ok()) {
+    status_message_ = std::string(result.status().message());
+    status_is_error_ = true;
+    return;
+  }
+  selected_sample_index_ = *result;
+  const auto* sample = bank.GetSample(*result);
+  status_message_ = absl::StrFormat(
+      "Imported %s: %zu bytes BRR%s", sample->name, sample->brr_data.size(),
+      sample->sample_rate > 0
+          ? absl::StrFormat(" at %d Hz", sample->sample_rate)
+          : std::string());
+  status_is_error_ = false;
+  if (on_edit_)
+    on_edit_();
+}
+
+void SampleEditorView::DrawImportControls(MusicBank& bank) {
+  if (ImGui::Button(ICON_MD_FILE_OPEN " Import WAV/BRR")) {
+    util::FileDialogOptions options;
+    options.filters = {{"Audio samples", "wav,brr"}, {"All files", "*"}};
+    const std::string path = util::FileDialogWrapper::ShowOpenFileDialog(options);
+    if (!path.empty())
+      ImportFromFile(bank, path);
+  }
+  ImGui::SameLine();
+  {
+    const bool can_export =
+        selected_sample_index_ >= 0 &&
+        selected_sample_index_ < static_cast<int>(bank.GetSampleCount()) &&
+        bank.GetSample(selected_sample_index_)->IsLoaded();
+    gui::DisabledScope disabled_export(!can_export);
+    if (ImGui::Button(ICON_MD_SAVE_ALT " Export WAV") && can_export) {
+      const std::string path = util::FileDialogWrapper::ShowSaveFileDialog(
+          bank.GetSample(selected_sample_index_)->name + ".wav", "wav");
+      if (!path.empty()) {
+        auto status = bank.ExportSampleToWav(selected_sample_index_, path);
+        status_message_ = status.ok() ? "Exported " + path
+                                      : std::string(status.message());
+        status_is_error_ = !status.ok();
+      }
     }
   }
+
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  ImGui::Combo("##ImportRate", &import_rate_choice_, kImportRateLabels,
+               IM_ARRAYSIZE(kImportRateLabels));
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip(tr("Rate WAV imports are resampled to. Lower rates use "
+                         "less of the shared sample space."));
+  }
+  ImGui::Checkbox(tr("Normalize"), &import_normalize_);
+  ImGui::SameLine();
+  ImGui::Checkbox(tr("Replace selected"), &import_replace_selected_);
+
+  const auto space = bank.GetSampleSpace();
+  if (space.capacity_bytes > 0) {
+    const float used = static_cast<float>(space.used_bytes) /
+                       static_cast<float>(space.capacity_bytes);
+    const std::string overlay =
+        absl::StrFormat("%d / %d bytes", space.used_bytes,
+                        space.capacity_bytes);
+    ImGui::ProgressBar(std::min(used, 1.0f), ImVec2(-FLT_MIN, 0),
+                       overlay.c_str());
+    if (space.used_bytes > space.capacity_bytes) {
+      ImGui::TextColored(gui::GetErrorColor(),
+                         tr("Over by %d bytes: saving will fail"),
+                         space.used_bytes - space.capacity_bytes);
+    }
+    ImGui::TextDisabled(tr("Directory: %d / %d slots"),
+                        static_cast<int>(bank.GetSampleCount()),
+                        space.directory_capacity);
+  }
+  if (!status_message_.empty()) {
+    ImGui::PushTextWrapPos(0.0f);
+    if (status_is_error_)
+      ImGui::TextColored(gui::GetErrorColor(), "%s", status_message_.c_str());
+    else
+      ImGui::TextDisabled("%s", status_message_.c_str());
+    ImGui::PopTextWrapPos();
+  }
+}
+
+void SampleEditorView::DrawSampleList(MusicBank& bank) {
+  DrawImportControls(bank);
 
   ImGui::Separator();
 
   for (size_t i = 0; i < bank.GetSampleCount(); ++i) {
     const auto* sample = bank.GetSample(i);
-    std::string label = absl::StrFormat("%02X: %s", i, sample->name.c_str());
+    std::string label = absl::StrFormat("%02X: %s%s", i, sample->name.c_str(),
+                                        sample->IsLoaded() ? "" : " (empty)");
     if (ImGui::Selectable(label.c_str(),
                           selected_sample_index_ == static_cast<int>(i))) {
       selected_sample_index_ = static_cast<int>(i);
@@ -125,7 +248,8 @@ void SampleEditorView::DrawProperties(MusicSample& sample) {
   ImGui::Text(tr("BRR Size: %zu bytes"), sample.brr_data.size());
   int blocks = static_cast<int>(sample.brr_data.size() / 9);
   ImGui::Text(tr("Blocks: %d"), blocks);
-  ImGui::Text(tr("Duration: %.3f s"), (blocks * 16) / 32040.0f);
+  const float rate = sample.sample_rate > 0 ? sample.sample_rate : 32000.0f;
+  ImGui::Text(tr("Duration: %.3f s at %.0f Hz"), (blocks * 16) / rate, rate);
 
   ImGui::Spacing();
   ImGui::Separator();

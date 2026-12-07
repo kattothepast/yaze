@@ -323,6 +323,8 @@ class MusicPlayer {
   void InitializePreviewMode();
   void PlaySongDirect(int song_id);
   void UploadSoundBankFromRom(uint32_t rom_offset);
+  // Upload a song at $D002 with song 1 pointing at it.
+  bool UploadPreviewSong(const zelda3::music::MusicSong& song);
   void UploadSongToAram(const std::vector<uint8_t>& data,
                         uint16_t aram_address);
   uint32_t GetBankRomOffset(uint8_t bank) const;
