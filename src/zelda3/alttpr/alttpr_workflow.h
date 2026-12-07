@@ -2,6 +2,7 @@
 #define YAZE_ZELDA3_ALTTPR_ALTTPR_WORKFLOW_H
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -73,6 +74,31 @@ absl::StatusOr<BaseExportResult> ExportBasePatch(
 absl::StatusOr<BaseExportResult> ExportBasePatchFromView(
     std::span<const uint8_t> base, std::span<const uint8_t> view,
     const BaseExportSettings& settings);
+
+/// The file an ALTTPR base is edited through: `<stem>.view.sfc` beside it.
+struct ViewFile {
+  std::string path;
+  bool created = false;  // written now, rather than found from earlier work
+  std::vector<std::string> notes;  // what the view hides (BuildUsView)
+};
+
+/**
+ * @brief If @p path is an ALTTPR base, its view file; nullopt otherwise.
+ *
+ * The view is written when it does not exist yet. An existing one holds
+ * earlier edits and is kept as it is.
+ */
+absl::StatusOr<std::optional<ViewFile>> PrepareViewFile(
+    const std::string& path);
+
+/// The base beside a view file (`<stem>.sfc` for `<stem>.view.sfc`), if
+/// that file exists and is an ALTTPR base.
+std::optional<std::string> BaseForViewFile(const std::string& view_path);
+
+/// Writes `<patch stem>.futaba` beside @p patch_path: a project that applies
+/// the patch to @p base_path and builds `<patch stem>.sfc`. Returns its path.
+absl::StatusOr<std::string> WriteFutabaProjectFor(const std::string& patch_path,
+                                                  const std::string& base_path);
 
 }  // namespace yaze::zelda3::alttpr
 

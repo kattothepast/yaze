@@ -276,6 +276,51 @@ TEST_F(AlttprBaseTest, WarnsAboutStampedTiles) {
   EXPECT_TRUE(StampWarnings(before, before).empty());
 }
 
+// Opening a base opens its view file; the view leads back to the base.
+TEST_F(AlttprBaseTest, ViewFileSitsBesideTheBase) {
+  const auto dir =
+      std::filesystem::temp_directory_path() / "yaze_alttpr_view_file";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  const auto base_path = (dir / "rando.sfc").string();
+  std::ofstream(base_path, std::ios::binary)
+      .write(reinterpret_cast<const char*>(base_.data()), base_.size());
+
+  auto first = PrepareViewFile(base_path);
+  ASSERT_TRUE(first.ok()) << first.status();
+  ASSERT_TRUE(first->has_value());
+  EXPECT_EQ((*first)->path, (dir / "rando.view.sfc").string());
+  EXPECT_TRUE((*first)->created);
+  EXPECT_TRUE(ReadFile((*first)->path) == BuildUsView(base_));
+
+  // Earlier work is kept.
+  auto view = ReadFile((*first)->path);
+  view[0xD1F40] ^= 1;
+  std::ofstream((*first)->path, std::ios::binary)
+      .write(reinterpret_cast<const char*>(view.data()), view.size());
+  auto second = PrepareViewFile(base_path);
+  ASSERT_TRUE(second.ok() && second->has_value());
+  EXPECT_FALSE((*second)->created);
+  EXPECT_TRUE(ReadFile((*second)->path) == view);
+
+  // A view is not a base; it leads back to its base.
+  auto of_view = PrepareViewFile((*first)->path);
+  ASSERT_TRUE(of_view.ok());
+  EXPECT_FALSE(of_view->has_value());
+  EXPECT_EQ(BaseForViewFile((*first)->path), base_path);
+  EXPECT_EQ(BaseForViewFile(base_path), std::nullopt);
+
+  auto project = WriteFutabaProjectFor((dir / "event.asm").string(), base_path);
+  ASSERT_TRUE(project.ok()) << project.status();
+  EXPECT_EQ(*project, (dir / "event.futaba").string());
+  const auto text = ReadFile(*project);
+  const std::string project_text(text.begin(), text.end());
+  EXPECT_NE(project_text.find("rando.sfc"), std::string::npos) << project_text;
+  EXPECT_FALSE(WriteFutabaProjectFor((dir / "rando.asm").string(), base_path)
+                   .ok())
+      << "would build over the base";
+}
+
 TEST_F(AlttprBaseTest, PatchRefusesBytesTheBaseOwns) {
   auto edited = base_;
   edited[0xD1F15] ^= 0xFF;  // song 15's table entry

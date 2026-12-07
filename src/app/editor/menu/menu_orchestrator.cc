@@ -1,7 +1,9 @@
 #include "menu_orchestrator.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -38,6 +40,8 @@
 #include "app/platform/sdl_compat.h"
 #include "core/features.h"
 #include "core/project.h"
+#include "zelda3/alttpr/alttpr_base.h"
+#include "zelda3/alttpr/alttpr_workflow.h"
 #include "rom/rom.h"
 #include "util/bps.h"
 #include "util/file_util.h"
@@ -917,6 +921,10 @@ void MenuOrchestrator::AddRomAnalysisMenuItems() {
       .Item(
           "Apply BPS Patch...", ICON_MD_BUILD, [this]() { OnApplyBpsPatch(); },
           nullptr, [this]() { return HasActiveRom(); })
+      .Item(
+          "Export ALTTPR Patch (Futaba)...", ICON_MD_DIFFERENCE,
+          [this]() { OnExportAlttprPatch(); }, nullptr,
+          [this]() { return HasActiveRom(); })
       .EndMenu();
 
   // ZSCustomOverworld (moved from Debug menu)
@@ -2390,6 +2398,106 @@ void MenuOrchestrator::OnExportBpsPatch() {
   toast_manager_.Show(absl::StrFormat("BPS patch exported: %s (%zu bytes)",
                                       save_path, patch_data.size()),
                       ToastType::kSuccess);
+}
+
+void MenuOrchestrator::OnExportAlttprPatch() {
+  namespace alttpr = zelda3::alttpr;
+  if (!editor_manager_)
+    return;
+  auto* rom = editor_manager_->GetCurrentRom();
+  if (!rom || !rom->is_loaded())
+    return;
+  if (alttpr::DetectBaseRom(rom->vector()).is_base) {
+    toast_manager_.Show(
+        "This is the ALTTPR base itself; open it with Open ROM to edit its "
+        "view",
+        ToastType::kError);
+    return;
+  }
+
+  // Save first, so every editor's changes are in the view's bytes.
+  auto save = editor_manager_->SaveCurrentSession();
+  if (!save.ok()) {
+    if (!absl::IsCancelled(save)) {
+      toast_manager_.Show(
+          absl::StrFormat("Save the view first: %s", save.message()),
+          ToastType::kError);
+    }
+    return;
+  }
+  if (rom->dirty()) {
+    toast_manager_.Show("Finish saving the view, then export again",
+                        ToastType::kWarning);
+    return;
+  }
+
+  std::string base_path = alttpr::BaseForViewFile(rom->filename()).value_or("");
+  if (base_path.empty()) {
+    base_path = util::FileDialogWrapper::ShowOpenFileDialog(
+        util::MakeRomFileDialogOptions());
+    if (base_path.empty())
+      return;
+  }
+  std::ifstream base_file(base_path, std::ios::binary);
+  const std::vector<uint8_t> base{std::istreambuf_iterator<char>(base_file),
+                                  {}};
+  const auto detection = alttpr::DetectBaseRom(base);
+  if (!detection.is_base) {
+    toast_manager_.Show(absl::StrFormat("Not an ALTTPR base ROM: %s",
+                                        detection.detail),
+                        ToastType::kError);
+    return;
+  }
+
+  alttpr::BaseExportSettings settings;
+  settings.header = {
+      "Overworld and music edits for the ALTTPR base, exported by yaze.",
+      absl::StrFormat("Edited view: %s", rom->short_name())};
+  auto result = alttpr::ExportBasePatchFromView(base, rom->vector(), settings);
+  if (!result.ok()) {
+    toast_manager_.Show(absl::StrFormat("ALTTPR export failed: %s",
+                                        result.status().message()),
+                        ToastType::kError, 10.0f);
+    return;
+  }
+
+  std::string stem = std::filesystem::path(rom->filename()).stem().string();
+  if (stem.size() > 5 && stem.ends_with(".view"))
+    stem.resize(stem.size() - 5);
+  std::string save_path = util::FileDialogWrapper::ShowSaveFileDialog(
+      stem + "-edits.asm", "asm");
+  if (save_path.empty())
+    return;
+  if (!save_path.ends_with(".asm"))
+    save_path += ".asm";
+  {
+    std::ofstream out(save_path, std::ios::binary);
+    out << result->patch.futaba;
+    if (!out) {
+      toast_manager_.Show(absl::StrFormat("Could not write %s", save_path),
+                          ToastType::kError);
+      return;
+    }
+  }
+  auto project = alttpr::WriteFutabaProjectFor(save_path, base_path);
+  if (!project.ok()) {
+    toast_manager_.Show(absl::StrFormat("Patch written; project not: %s",
+                                        project.status().message()),
+                        ToastType::kWarning);
+  }
+
+  const auto& t = result->terrain;
+  toast_manager_.Show(
+      absl::StrFormat(
+          "ALTTPR patch: %zu bytes changed (%zu screens, %d tile16, %d map32 "
+          "blocks%s, %zu music bytes)",
+          result->patch.changed_bytes, t.changed_screens.size(),
+          t.changed_tile16, t.changed_map32,
+          t.map32_expanded ? ", tables relocated to bank $3A" : "",
+          result->music_bytes),
+      ToastType::kSuccess, 8.0f);
+  for (const auto& warning : result->warnings)
+    toast_manager_.Show(warning, ToastType::kWarning, 10.0f);
 }
 
 void MenuOrchestrator::OnApplyBpsPatch() {

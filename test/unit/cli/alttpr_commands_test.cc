@@ -45,7 +45,7 @@ TEST(AlttprCommandsTest, ViewThenExport) {
   output.clear();
   const auto status =
       export_cmd.Run({"--base", base, "--view", view, "--out", patch,
-                      "--futaba-project", project},
+                      "--futaba-project"},
                      nullptr, &output);
   ASSERT_TRUE(status.ok()) << status << output;
   EXPECT_NE(output.find("\"music_bytes\": 1"), std::string::npos) << output;

@@ -111,21 +111,10 @@ absl::Status AlttprExportCommandHandler::Execute(
                               result->patch.futaba.size());
       !status.ok())
     return status;
-  if (auto project = parser.GetString("futaba-project")) {
-    const auto dir = std::filesystem::path(*project).parent_path();
-    auto relative = [&](const std::string& p) {
-      return std::filesystem::absolute(p)
-          .lexically_relative(std::filesystem::absolute(dir.empty() ? "." : dir))
-          .generic_string();
-    };
-    // The patched ROM goes next to the patch.
-    const std::string built =
-        std::filesystem::path(out_path).replace_extension(".sfc").string();
-    const std::string text = rom::WriteFutabaProject(
-        relative(out_path), relative(base_path), relative(built));
-    if (auto status = WriteFile(*project, text.data(), text.size());
-        !status.ok())
-      return status;
+  if (parser.HasFlag("futaba-project")) {
+    auto project = alttpr::WriteFutabaProjectFor(out_path, base_path);
+    if (!project.ok())
+      return project.status();
     formatter.AddField("futaba_project", *project);
   }
   formatter.AddField("patch", out_path);

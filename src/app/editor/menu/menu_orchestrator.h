@@ -168,6 +168,7 @@ class MenuOrchestrator {
 
   // BPS Patch menu actions
   void OnExportBpsPatch();
+  void OnExportAlttprPatch();
   void OnApplyBpsPatch();
 
   // Editor launch actions

@@ -1,5 +1,9 @@
 #include "app/editor/editor_manager_internal.h"
 
+#include <filesystem>
+
+#include "zelda3/alttpr/alttpr_workflow.h"
+
 namespace yaze::editor {
 
 using namespace editor_manager_internal;
@@ -53,8 +57,33 @@ bool EditorManager::ActivateExistingSessionForOpen(
   return false;
 }
 
-absl::Status EditorManager::OpenRomOrProject(const std::string& filename,
+std::string EditorManager::ResolveAlttprBaseOpen(const std::string& filename) {
+  auto view = zelda3::alttpr::PrepareViewFile(filename);
+  if (!view.ok()) {
+    toast_manager_.Show(
+        absl::StrFormat("ALTTPR base: could not write its view: %s",
+                        view.status().message()),
+        ToastType::kError);
+    return filename;
+  }
+  if (!view->has_value())
+    return filename;
+  const auto& file = **view;
+  toast_manager_.Show(
+      absl::StrFormat(
+          "ALTTPR base: editing %s %s. Export with ROM Analysis > Export "
+          "ALTTPR Patch.",
+          file.created ? "its new view" : "your view",
+          std::filesystem::path(file.path).filename().string()),
+      ToastType::kInfo, 8.0f);
+  for (const auto& note : file.notes)
+    LOG_INFO("EditorManager", "ALTTPR view: %s", note.c_str());
+  return file.path;
+}
+
+absl::Status EditorManager::OpenRomOrProject(const std::string& requested,
                                              LoadOptionsPrompt prompt) {
+  const std::string filename = ResolveAlttprBaseOpen(requested);
   if (IsProposalDocumentPath(filename))
     return OpenRomOrProjectInternal(filename, true, prompt);
   if (ActivateExistingSessionForOpen(filename)) {
@@ -196,16 +225,17 @@ absl::Status EditorManager::OpenRomOrProjectInternal(
     app::platform::WasmLoadingManager::UpdateMessage(loading_handle,
                                                      "Loading ROM data...");
 #endif
+    const std::string open_path = ResolveAlttprBaseOpen(filename);
     Rom temp_rom;
-    RETURN_IF_ERROR(session_coordinator_->CheckBackingFileAvailable(filename));
-    RETURN_IF_ERROR(LoadRawRomForOpen(filename, &temp_rom));
+    RETURN_IF_ERROR(session_coordinator_->CheckBackingFileAvailable(open_path));
+    RETURN_IF_ERROR(LoadRawRomForOpen(open_path, &temp_rom));
 
     const std::optional<size_t> previous_session_id =
         active_project_context_session_id_;
     const size_t previous_session_count =
         session_coordinator_->GetTotalSessionCount();
     auto session_or = session_coordinator_->CreateSessionFromRom(
-        std::move(temp_rom), filename);
+        std::move(temp_rom), open_path);
     if (!session_or.ok()) {
       return session_or.status();
     }
@@ -285,7 +315,7 @@ absl::Status EditorManager::OpenRomOrProjectInternal(
     // are scripts, automation, and project creation; they leave the list, and
     // so do backup copies.
     if (prompt == LoadOptionsPrompt::kAsk && allow_dialogs) {
-      RecordRawRomOpen(filename);
+      RecordRawRomOpen(open_path);
     }
     FinishRawRomOpen(remembered_load_options, ask_for_load_options);
     MaybeEmitZScreamRomLoadHints();

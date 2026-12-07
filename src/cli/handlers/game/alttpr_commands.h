@@ -34,7 +34,7 @@ class AlttprExportCommandHandler : public resources::CommandHandler {
   std::string GetName() const override { return "alttpr-export"; }
   std::string GetUsage() const override {
     return "alttpr-export --base <base.sfc> --view <edited view.sfc> "
-           "--out <patch.asm> [--futaba-project <file.futaba>] "
+           "--out <patch.asm> [--futaba-project] "
            "[--no-terrain] [--no-music] [--map32 auto|never|always]";
   }
   std::string GetOutputTitle() const override { return "ALTTPR export"; }

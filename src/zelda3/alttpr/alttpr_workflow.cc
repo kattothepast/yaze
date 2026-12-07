@@ -1,10 +1,14 @@
 #include "zelda3/alttpr/alttpr_workflow.h"
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
+#include "rom/futaba_patch.h"
 #include "rom/rom.h"
 #include "zelda3/alttpr/alttpr_base.h"
 #include "zelda3/game_data.h"
@@ -21,6 +25,34 @@ constexpr RuntimeStamp kStamps[] = {
 const OverworldBlockset& Grid(const OverworldMapTiles& tiles, int world) {
   return world == 0 ? tiles.light_world
                     : (world == 1 ? tiles.dark_world : tiles.special_world);
+}
+
+namespace fs = std::filesystem;
+
+constexpr char kViewSuffix[] = ".view";
+
+std::optional<std::vector<uint8_t>> ReadIfBaseSized(const fs::path& path) {
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec) ||
+      fs::file_size(path, ec) != kBaseRomSize || ec)
+    return std::nullopt;
+  std::ifstream in(path, std::ios::binary);
+  std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
+  if (bytes.size() != kBaseRomSize)
+    return std::nullopt;
+  return bytes;
+}
+
+absl::Status WriteBytes(const fs::path& path, const void* data, size_t size) {
+  std::ofstream out(path, std::ios::binary);
+  if (!out)
+    return absl::PermissionDeniedError(
+        absl::StrCat("Cannot write ", path.string()));
+  out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+  if (!out)
+    return absl::DataLossError(
+        absl::StrCat("Writing ", path.string(), " failed"));
+  return absl::OkStatus();
 }
 
 uint16_t TileAt(const OverworldBlockset& grid, int x, int y) {
@@ -105,6 +137,68 @@ absl::StatusOr<BaseExportResult> ExportBasePatch(
     return patch.status();
   result.patch = std::move(*patch);
   return result;
+}
+
+absl::StatusOr<std::optional<ViewFile>> PrepareViewFile(
+    const std::string& path) {
+  const auto base = ReadIfBaseSized(path);
+  if (!base || !DetectBaseRom(*base).is_base)
+    return std::optional<ViewFile>();
+  const fs::path base_path(path);
+  ViewFile view;
+  view.path = (base_path.parent_path() /
+               (base_path.stem().string() + kViewSuffix +
+                base_path.extension().string()))
+                  .string();
+  const auto bytes = BuildUsView(*base, &view.notes);
+  std::error_code ec;
+  if (!fs::exists(view.path, ec)) {
+    auto status = WriteBytes(view.path, bytes.data(), bytes.size());
+    if (!status.ok())
+      return status;
+    view.created = true;
+  }
+  return std::optional<ViewFile>(std::move(view));
+}
+
+std::optional<std::string> BaseForViewFile(const std::string& view_path) {
+  const fs::path view(view_path);
+  const std::string stem = view.stem().string();
+  const std::string suffix = kViewSuffix;
+  if (stem.size() <= suffix.size() ||
+      stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) != 0)
+    return std::nullopt;
+  const fs::path base =
+      view.parent_path() /
+      (stem.substr(0, stem.size() - suffix.size()) + view.extension().string());
+  const auto bytes = ReadIfBaseSized(base);
+  if (!bytes || !DetectBaseRom(*bytes).is_base)
+    return std::nullopt;
+  return base.string();
+}
+
+absl::StatusOr<std::string> WriteFutabaProjectFor(
+    const std::string& patch_path, const std::string& base_path) {
+  const fs::path patch = fs::absolute(patch_path);
+  const fs::path dir = patch.parent_path();
+  fs::path project = patch;
+  project.replace_extension(".futaba");
+  fs::path built = patch;
+  built.replace_extension(".sfc");
+  if (fs::exists(built) && fs::exists(base_path) &&
+      fs::equivalent(built, base_path)) {
+    return absl::InvalidArgumentError(
+        "The patch would build over the base ROM; name it differently");
+  }
+  auto relative = [&](const fs::path& p) {
+    return fs::absolute(p).lexically_relative(dir).generic_string();
+  };
+  const std::string text = rom::WriteFutabaProject(
+      relative(patch), relative(base_path), relative(built));
+  auto status = WriteBytes(project, text.data(), text.size());
+  if (!status.ok())
+    return status;
+  return project.string();
 }
 
 absl::StatusOr<BaseExportResult> ExportBasePatchFromView(

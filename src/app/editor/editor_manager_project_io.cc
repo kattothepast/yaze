@@ -759,10 +759,11 @@ void EditorManager::SetupSidebarCallbacks() {
       });
 }
 
-absl::Status EditorManager::LoadRomFromPath(const std::string& file_name) {
-  if (file_name.empty()) {
+absl::Status EditorManager::LoadRomFromPath(const std::string& requested) {
+  if (requested.empty()) {
     return absl::OkStatus();
   }
+  const std::string file_name = ResolveAlttprBaseOpen(requested);
   if (ActivateExistingSessionForOpen(file_name)) {
     return absl::OkStatus();
   }

@@ -1170,6 +1170,9 @@ class EditorManager : public ISessionConfigurator, public IEditorSwitcher {
   // before the ROM can replace a session. RecordRawRomOpen moves an opened ROM
   // to the top of Recent Files.
   absl::Status LoadRawRomForOpen(const std::string& filename, Rom* rom);
+  // An ALTTPR base ROM opens as its US-layout view file (written beside it
+  // on first open), so saves never touch the base. Other paths pass through.
+  std::string ResolveAlttprBaseOpen(const std::string& filename);
   void RecordRawRomOpen(const std::string& filename);
   friend class EditorManagerOpenPathTestPeer;
   absl::Status OpenProjectInternal();
