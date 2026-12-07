@@ -484,6 +484,7 @@ if(YAZE_BUILD_TESTS)
     unit/editor/proposal_workspace_save_test.cc
     unit/rom/private_rom_diff_test.cc
     unit/rom/rom_diff_test.cc
+    unit/rom/futaba_patch_test.cc
     unit/rom/write_fence_test.cc
     unit/rom/planned_writes_test.cc
     unit/rom/private_lyra_reservation_test.cc
@@ -700,6 +701,7 @@ if(YAZE_BUILD_TESTS)
     unit/cli/dungeon_collision_json_commands_test.cc
     unit/cli/dungeon_render_commands_test.cc
     unit/cli/annotation_commands_test.cc
+    unit/cli/alttpr_commands_test.cc
     unit/cli/overworld_scratch_commands_test.cc
     unit/cli/dungeon_wall_profile_commands_test.cc
     unit/cli/dungeon_door_stamp_audit_commands_test.cc
@@ -970,6 +972,7 @@ if(YAZE_BUILD_TESTS)
     unit/zelda3/sprite_value_init_test.cc
     unit/zelda3/music_parser_test.cc
     unit/zelda3/music_editing_test.cc
+    unit/zelda3/alttpr_test.cc
     unit/zelda3/dungeon_component_unit_test.cc
     unit/zelda3/dungeon/draw_routine_symbology_test.cc
     unit/zelda3/dungeon/draw_routine_registry_ids_test.cc

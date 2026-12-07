@@ -23,6 +23,7 @@ set(YAZE_ROM_LIB_SOURCES
   native_overworld_item_io.cc
   native_overworld_sprite_io.cc
   hm_support.cc
+  futaba_patch.cc
 )
 
 add_library(yaze_rom STATIC ${YAZE_ROM_LIB_SOURCES})

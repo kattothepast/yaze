@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "cli/handlers/game/alttpr_commands.h"
 #include "cli/handlers/game/annotation_commands.h"
 #include "cli/handlers/game/atlas_commands.h"
 #include "cli/handlers/game/dialogue_commands.h"
@@ -417,6 +418,8 @@ CreateCliCommandHandlers() {
   handlers.push_back(std::make_unique<RomDoctorCommandHandler>());
   handlers.push_back(std::make_unique<MessageDoctorCommandHandler>());
   handlers.push_back(std::make_unique<OracleDoctorCommandHandler>());
+  handlers.push_back(std::make_unique<AlttprViewCommandHandler>());
+  handlers.push_back(std::make_unique<AlttprExportCommandHandler>());
   handlers.push_back(std::make_unique<SpriteDoctorCommandHandler>());
   handlers.push_back(std::make_unique<GraphicsDoctorCommandHandler>());
   handlers.push_back(std::make_unique<GfxSheetInventoryCommandHandler>());

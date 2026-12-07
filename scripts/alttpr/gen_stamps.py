@@ -1,0 +1,146 @@
+"""Lists the overworld tiles the ALTTPR base stamps at runtime.
+
+usage: gen_stamps.py base.sfc base.sym > alttpr_stamps.inc
+
+Bonk trees (Overworld_LoadBonkTiles) are code: LDA #tile : STA abs.
+Inverted mode (OverworldMapChangePointers2) is a command list. Both write
+into the 64x64 map16 buffer at $7E2000, indexed by the area's parent screen.
+Only positions are emitted.
+"""
+import sys
+
+rom = open(sys.argv[1], 'rb').read()
+syms = {}
+for line in open(sys.argv[2]):
+    parts = line.split()
+    if len(parts) == 2 and ':' in parts[0]:
+        b, a = parts[0].split(':')
+        syms[parts[1]] = (int(b, 16) << 16) | int(a, 16)
+
+def pc(snes):
+    return ((snes & 0x7F0000) >> 1) | (snes & 0x7FFF)
+
+def w(p):
+    return rom[p] | (rom[p + 1] << 8)
+
+stamps = {}  # (parent, wram) -> set of kinds
+
+def add(parent, addr, kind):
+    stamps.setdefault((parent, addr), set()).add(kind)
+
+# Bonk trees.
+code = syms['Overworld_LoadBonkTiles']
+p = pc(code)
+end = p + 64
+while rom[p] != 0xFC:
+    p += 1
+    assert p < end, 'no JSR (table,X)'
+table_snes = (code & 0xFF0000) | w(p + 1)
+for parent in range(0x80):
+    target = (code & 0xFF0000) | w(pc(table_snes) + 2 * parent)
+    q = pc(target)
+    lengths = {0xA9: 3, 0x8D: 3, 0x89: 3, 0xAF: 4, 0xD0: 2, 0xF0: 2,
+               0x48: 1, 0x68: 1}
+    while rom[q] != 0x60:
+        op = rom[q]
+        assert op in lengths, f'bonk {parent:02X}: opcode {op:02X} at {q:X}'
+        if op == 0x8D:
+            add(parent, w(q + 1), 'bonk')
+        q += lengths[op]
+
+# Inverted mode lists: walk every path, once as inverted and once not.
+table = syms['OverworldMapChangePointers2']
+bank = table & 0xFF0000
+sentinel = syms.get('ReliableOWWSentinel')
+
+def walk(parent, start, inverted, kind):
+    seen = set()
+    todo = [start]
+    while todo:
+        y = todo.pop()
+        if y in seen:
+            continue
+        seen.add(y)
+        while True:
+            v = w(pc(bank | y)); y += 2
+            if not v & 0x8000:
+                add(parent, w(pc(bank | y)), kind); y += 2
+                continue
+            if v == 0xFFFF:
+                break
+            cmd = v & 0x7F
+            inc = 0x80 if v & 0x80 else 2
+            if cmd == 0x00:  # stripe
+                x = w(pc(bank | y)); y += 2
+                while True:
+                    t = w(pc(bank | y)); y += 2
+                    if t == 0xFFFF:
+                        x += inc; continue
+                    add(parent, x, kind)
+                    if t & 0x8000:
+                        break
+                    x += inc
+            elif cmd in (0x01, 0x02):  # RLE stripes
+                size = (v >> 8) & 0x7F
+                y += 2  # tile
+                x = w(pc(bank | y)); y += 2
+                for i in range(size):
+                    add(parent, x + i * inc, kind)
+            elif cmd == 0x03:  # arbitrary copy
+                y += 2
+                while True:
+                    x = w(pc(bank | y)); y += 2
+                    add(parent, x & 0x7FFF, kind)
+                    if x & 0x8000:
+                        break
+            elif cmd == 0x0A:
+                y = w(pc(bank | y))
+            elif cmd in (0x0B, 0x0C):  # flag tests: either way
+                todo.append(w(pc(bank | (y + 4))))
+                y += 6
+            elif cmd == 0x0D:  # skip if inverted
+                target = w(pc(bank | y)); y += 2
+                if inverted:
+                    y = target
+            elif cmd == 0x0E:  # skip if not inverted
+                target = w(pc(bank | y)); y += 2
+                if not inverted:
+                    y = target
+            elif cmd == 0x0F:
+                if not inverted:
+                    break
+            elif cmd == 0x10:  # custom code: its STA.l $7Exxxx stores
+                q = pc(bank | w(pc(bank | y))); y += 2
+                for k in range(64):
+                    if rom[q + k] == 0x60:
+                        break
+                    if rom[q + k] == 0x8F and rom[q + k + 3] == 0x7E:
+                        add(parent, w(q + k + 1), kind)
+                else:
+                    raise SystemExit(f'custom code on {parent:02X} has no RTS')
+            else:
+                raise SystemExit(f'command {v:04X} on {parent:02X}')
+
+for parent in range(0x80):
+    start = w(pc(table) + 2 * parent)
+    if start:
+        walk(parent, start, True, 'inverted')
+        walk(parent, start, False, 'always')
+
+rows = []
+for (parent, addr), kinds in stamps.items():
+    off = addr - 0x2000
+    assert 0 <= off < 0x2000 and off % 2 == 0, (hex(parent), hex(addr))
+    x, y = (off // 2) % 64, (off // 2) // 64
+    screen = parent + (y // 32) * 8 + (x // 32)
+    flags = []
+    if 'bonk' in kinds: flags.append('kBonkTrees')
+    if 'always' in kinds: flags.append('kAnyMode')
+    elif 'inverted' in kinds: flags.append('kInverted')
+    rows.append((screen, x % 32, y % 32, '|'.join(flags)))
+rows.sort()
+print('// Generated by scripts/alttpr/gen_stamps.py from a base build and its')
+print('// symbols: overworld tiles the base stamps at runtime.')
+print('// {screen, x, y (tile16 in the screen), modes}')
+for r in rows:
+    print('{0x%02X, %d, %d, %s},' % r)

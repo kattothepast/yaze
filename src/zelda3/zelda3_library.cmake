@@ -90,6 +90,9 @@ set(
   zelda3/music/event_clipboard.cc
   zelda3/music/music_bank.cc
   zelda3/music/song_bank_layout.cc
+  zelda3/alttpr/alttpr_base.cc
+  zelda3/alttpr/alttpr_export.cc
+  zelda3/alttpr/alttpr_workflow.cc
   zelda3/music/spc_parser.cc
   zelda3/music/spc_serializer.cc
   zelda3/music/tracker.cc
