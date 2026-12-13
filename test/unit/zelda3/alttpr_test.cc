@@ -250,6 +250,15 @@ TEST_F(AlttprBaseTest, SavedViewExportsItsEdits) {
   EXPECT_TRUE(TerrainTiles(*back).light_world == edited_tiles.light_world);
 }
 
+// A fresh view exports nothing: tile16 slots past the base's own (its free
+// space) read differently in the view and must not count as edits.
+TEST_F(AlttprBaseTest, UneditedViewExportsNothing) {
+  auto result = ExportBasePatchFromView(base_, BuildUsView(base_), {});
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_EQ(result->terrain.changed_tile16, 0);
+  EXPECT_EQ(result->patch.changed_bytes, 0u);
+}
+
 TEST_F(AlttprBaseTest, MusicEditsReachThePatch) {
   auto view = BuildUsView(base_);
   // A note byte of the first overworld song's data.
@@ -260,6 +269,10 @@ TEST_F(AlttprBaseTest, MusicEditsReachThePatch) {
   ASSERT_TRUE(result.ok()) << result.status();
   EXPECT_EQ(result->music_bytes, 1u);
   EXPECT_EQ(result->patch.changed_bytes, 1u);
+  // The same with terrain on.
+  auto both = ExportBasePatchFromView(base_, view, {});
+  ASSERT_TRUE(both.ok()) << both.status();
+  EXPECT_EQ(both->patch.changed_bytes, 1u);
 }
 
 TEST_F(AlttprBaseTest, WarnsAboutStampedTiles) {

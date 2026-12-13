@@ -66,6 +66,9 @@ if(APPLE AND TARGET yaze_apple_file_dialog)
   target_link_libraries(z3ed PRIVATE yaze_apple_file_dialog)
 elseif(TARGET yaze_nfd_file_dialog)
   target_link_libraries(z3ed PRIVATE yaze_nfd_file_dialog)
+  # yaze_zelda3 (dungeon_map.cc) calls the file dialog too; declaring that
+  # puts the dialog library after it on the static link line.
+  target_link_libraries(yaze_zelda3 PUBLIC yaze_nfd_file_dialog)
 endif()
 
 # Add Emscripten-specific flags for WASM builds

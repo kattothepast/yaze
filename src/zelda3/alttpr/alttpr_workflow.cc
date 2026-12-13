@@ -1,5 +1,6 @@
 #include "zelda3/alttpr/alttpr_workflow.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -53,6 +54,38 @@ absl::Status WriteBytes(const fs::path& path, const void* data, size_t size) {
     return absl::DataLossError(
         absl::StrCat("Writing ", path.string(), " failed"));
   return absl::OkStatus();
+}
+
+struct ViewModel {
+  OverworldMapTiles tiles;
+  std::vector<gfx::Tile16> tile16;
+};
+
+absl::StatusOr<ViewModel> LoadViewModel(std::span<const uint8_t> view) {
+  Rom rom;
+  Rom::LoadOptions options;
+  options.strip_header = false;
+  options.load_resource_labels = false;
+  auto status =
+      rom.LoadFromData(std::vector<uint8_t>(view.begin(), view.end()), options);
+  if (!status.ok())
+    return status;
+  GameData data;
+  status = LoadGameData(rom, data);
+  if (!status.ok())
+    return status;
+  Overworld overworld(&rom, &data);
+  status = overworld.Load(&rom);
+  if (!status.ok())
+    return status;
+  return ViewModel{overworld.map_tiles(), overworld.tiles16()};
+}
+
+bool SameTile16(const gfx::Tile16& a, const gfx::Tile16& b) {
+  return gfx::TileInfoToShort(a.tile0_) == gfx::TileInfoToShort(b.tile0_) &&
+         gfx::TileInfoToShort(a.tile1_) == gfx::TileInfoToShort(b.tile1_) &&
+         gfx::TileInfoToShort(a.tile2_) == gfx::TileInfoToShort(b.tile2_) &&
+         gfx::TileInfoToShort(a.tile3_) == gfx::TileInfoToShort(b.tile3_);
 }
 
 uint16_t TileAt(const OverworldBlockset& grid, int x, int y) {
@@ -115,8 +148,28 @@ absl::StatusOr<BaseExportResult> ExportBasePatch(
   BaseExportResult result;
   std::vector<uint8_t> edited(base.begin(), base.end());
   if (settings.terrain) {
-    auto terrain = ExportTerrain(base, tiles, tile16, settings.terrain_options,
-                                 &result.terrain);
+    // Past the base's own definitions the view holds other bytes than the
+    // base's free space: only tile16 the editors changed are edits.
+    auto unedited = LoadViewModel(BuildUsView(base));
+    if (!unedited.ok())
+      return unedited.status();
+    auto original_terrain = ReadJpTerrain(base);
+    if (!original_terrain.ok())
+      return original_terrain.status();
+    std::vector<gfx::Tile16> edited_tile16(tile16.begin(), tile16.end());
+    const size_t limit = std::min(
+        {edited_tile16.size(), unedited->tile16.size(),
+         original_terrain->map16.size()});
+    for (size_t i = 0; i < limit; ++i) {
+      if (!SameTile16(edited_tile16[i], unedited->tile16[i]))
+        continue;
+      const auto& w = original_terrain->map16[i];
+      edited_tile16[i] = gfx::Tile16(
+          gfx::WordToTileInfo(w[0]), gfx::WordToTileInfo(w[1]),
+          gfx::WordToTileInfo(w[2]), gfx::WordToTileInfo(w[3]));
+    }
+    auto terrain = ExportTerrain(base, tiles, edited_tile16,
+                                 settings.terrain_options, &result.terrain);
     if (!terrain.ok())
       return terrain.status();
     edited = std::move(*terrain);
@@ -204,29 +257,14 @@ absl::StatusOr<std::string> WriteFutabaProjectFor(
 absl::StatusOr<BaseExportResult> ExportBasePatchFromView(
     std::span<const uint8_t> base, std::span<const uint8_t> view,
     const BaseExportSettings& settings) {
-  OverworldMapTiles tiles;
-  std::vector<gfx::Tile16> tile16;
+  ViewModel model;
   if (settings.terrain) {
-    Rom rom;
-    Rom::LoadOptions options;
-    options.strip_header = false;
-    options.load_resource_labels = false;
-    auto status = rom.LoadFromData(
-        std::vector<uint8_t>(view.begin(), view.end()), options);
-    if (!status.ok())
-      return status;
-    GameData data;
-    status = LoadGameData(rom, data);
-    if (!status.ok())
-      return status;
-    Overworld overworld(&rom, &data);
-    status = overworld.Load(&rom);
-    if (!status.ok())
-      return status;
-    tiles = overworld.map_tiles();
-    tile16 = overworld.tiles16();
+    auto loaded = LoadViewModel(view);
+    if (!loaded.ok())
+      return loaded.status();
+    model = std::move(*loaded);
   }
-  return ExportBasePatch(base, tiles, tile16, view, settings);
+  return ExportBasePatch(base, model.tiles, model.tile16, view, settings);
 }
 
 }  // namespace yaze::zelda3::alttpr
