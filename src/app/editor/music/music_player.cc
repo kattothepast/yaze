@@ -16,6 +16,21 @@ namespace music {
 
 constexpr int kNativeSampleRate = 32040;  // Actual SPC700 rate
 
+namespace {
+
+// Asks the sound driver for a song. Port 0 takes the song number; the driver
+// starts a song when the value changes, so it is cleared first to replay the
+// same number. Port 1 is the ambient sound (1 is rain) and stays off.
+void RequestSong(emu::Apu& apu, uint8_t song_index) {
+  constexpr int kDriverPollCycles = 8192;  // a few driver ticks
+  apu.in_ports_[1] = 0x00;
+  apu.in_ports_[0] = 0x00;
+  apu.RunApuCycles(kDriverPollCycles);
+  apu.in_ports_[0] = song_index;
+}
+
+}  // namespace
+
 MusicPlayer::MusicPlayer(zelda3::music::MusicBank* music_bank)
     : music_bank_(music_bank) {}
 
@@ -569,10 +584,7 @@ void MusicPlayer::PlaySongDirect(int song_id) {
   }
 
   // Trigger song playback via APU ports
-  direct_play_trigger_ ^= 0x01;
-
-  apu.in_ports_[0] = spc_song_index;
-  apu.in_ports_[1] = direct_play_trigger_;
+  RequestSong(apu, spc_song_index);
 
   // Execute SPC700 cycles so the driver processes the command and starts the song.
   apu.RunApuCycles(kSpcInitCycles);
@@ -998,10 +1010,7 @@ void MusicPlayer::PreviewSegment(const zelda3::music::MusicSong& song,
     return;
 
   auto& apu = emulator_->snes().apu();
-  preview_segment_trigger_ ^= 0x01;
-
-  apu.in_ports_[0] = 1;
-  apu.in_ports_[1] = preview_segment_trigger_;
+  RequestSong(apu, 1);
   apu.RunApuCycles(kSpcInitCycles);
 
   PrepareAudioPlayback(true);
@@ -1166,10 +1175,7 @@ void MusicPlayer::PreviewCustomSong(int song_index) {
 
   auto& apu = emulator_->snes().apu();
 
-  // Trigger song 1 with alternating trigger bit so consecutive previews retrigger.
-  direct_play_trigger_ ^= 0x01;
-  apu.in_ports_[0] = 1;
-  apu.in_ports_[1] = direct_play_trigger_;
+  RequestSong(apu, 1);
 
   // Execute SPC700 cycles to start playback
   apu.RunApuCycles(kSpcInitCycles);

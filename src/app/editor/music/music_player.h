@@ -373,8 +373,6 @@ class MusicPlayer {
   uint64_t last_apu_cycles_ = 0;
   std::chrono::steady_clock::time_point last_log_time_ =
       std::chrono::steady_clock::now();
-  uint8_t direct_play_trigger_ = 0x00;
-  uint8_t preview_segment_trigger_ = 0x00;
 
   // === Timing ===
   std::chrono::steady_clock::time_point playback_start_time_;

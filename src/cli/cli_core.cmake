@@ -30,6 +30,7 @@ set(YAZE_CLI_EDITOR_SHARED_SOURCES
   cli/handlers/game/dungeon_sprite_audits.cc
   cli/handlers/game/oracle_doctor_commands.cc
   cli/handlers/game/alttpr_commands.cc
+  cli/handlers/game/alttpr_music_command.cc
   cli/handlers/game/overworld_inspect.cc
   cli/handlers/game/overworld_tile16_refs.cc
   cli/handlers/game/overworld_tile_reference.cc

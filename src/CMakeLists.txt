@@ -11,6 +11,7 @@ set(
   app/emu/audio/internal/addressing.cc
   app/emu/audio/internal/instructions.cc
   app/emu/audio/spc700.cc
+  app/emu/audio/spc_song_render.cc
   app/emu/cpu/cpu.cc
   app/emu/cpu/internal/addressing.cc
   app/emu/cpu/internal/instructions.cc
