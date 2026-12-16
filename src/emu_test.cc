@@ -24,6 +24,12 @@ ABSL_FLAG(bool, dump_audio, false, "Dump audio output to WAV file");
 ABSL_FLAG(std::string, audio_file, "apu_test.wav", "Audio dump filename");
 ABSL_FLAG(bool, verbose, false, "Enable verbose logging");
 ABSL_FLAG(bool, trace_apu, false, "Enable detailed APU instruction tracing");
+ABSL_FLAG(std::string, request_song, "",
+          "<frame>:<song> - write a song number to APU port 0 at that frame, "
+          "as the game does (e.g. 300:2)");
+ABSL_FLAG(int, press_start_every, 0,
+          "Press Start for a few frames every N frames (0 = never), to get "
+          "past title and menu screens");
 
 namespace yaze {
 namespace emu {
@@ -74,17 +80,40 @@ class HeadlessEmulator {
     return absl::OkStatus();
   }
 
-  absl::Status RunFrames(int max_frames, int log_interval) {
+  absl::Status RunFrames(int max_frames, int log_interval, bool dump_audio,
+                         int press_start_every, int request_frame = -1,
+                         int request_song = 0) {
     int frame = 0;
     bool infinite = (max_frames == 0);
+    constexpr int kSamplesPerFrame = 534;
+    std::vector<int16_t> frame_samples(kSamplesPerFrame * 2);
+    int last_song_port = -1;
 
     printf("Starting emulation (max_frames=%d, log_interval=%d)\n", max_frames,
            log_interval);
 
     while (infinite || frame < max_frames) {
       // Run one frame
+      if (press_start_every > 0) {
+        const int phase = frame % press_start_every;
+        snes_->SetButtonState(0, 3, phase >= press_start_every - 4);
+      }
+      if (frame == request_frame) {
+        snes_->apu().in_ports_[0] = static_cast<uint8_t>(request_song);
+        printf("[SPC] Frame %d: requested song %d\n", frame, request_song);
+      }
       snes_->RunFrame();
       frame++;
+      if (dump_audio) {
+        snes_->SetSamples(frame_samples.data(), kSamplesPerFrame);
+        audio_.insert(audio_.end(), frame_samples.begin(), frame_samples.end());
+      }
+      // The game asks for a song by writing its number to port 0.
+      const int song_port = snes_->apu().in_ports_[0];
+      if (song_port != last_song_port) {
+        printf("[SPC] Frame %d: port 0 = $%02X\n", frame, song_port);
+        last_song_port = song_port;
+      }
 
       // Periodic APU state logging
       if (log_interval > 0 && frame % log_interval == 0) {
@@ -132,6 +161,32 @@ class HeadlessEmulator {
     }
 
     printf("Emulation complete: %d frames\n", frame);
+    return absl::OkStatus();
+  }
+
+  // 16-bit stereo at the DSP's 32 kHz.
+  absl::Status WriteAudio(const std::string& path) const {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f)
+      return absl::InternalError(absl::StrCat("Cannot write ", path));
+    auto u32 = [&](uint32_t v) { fwrite(&v, 4, 1, f); };
+    auto u16 = [&](uint16_t v) { fwrite(&v, 2, 1, f); };
+    const uint32_t bytes = static_cast<uint32_t>(audio_.size() * 2);
+    fwrite("RIFF", 1, 4, f);
+    u32(36 + bytes);
+    fwrite("WAVEfmt ", 1, 8, f);
+    u32(16);
+    u16(1);
+    u16(2);
+    u32(32000);
+    u32(32000 * 4);
+    u16(4);
+    u16(16);
+    fwrite("data", 1, 4, f);
+    u32(bytes);
+    fwrite(audio_.data(), 2, audio_.size(), f);
+    fclose(f);
+    printf("Wrote %s (%.1f s)\n", path.c_str(), audio_.size() / 64000.0);
     return absl::OkStatus();
   }
 
@@ -207,6 +262,7 @@ class HeadlessEmulator {
 
   std::unique_ptr<Snes> snes_;
   std::vector<uint8_t> rom_data_;
+  std::vector<int16_t> audio_;
   bool sdl_initialized_ = false;
   uint16_t last_pc_ = 0;
   int stuck_counter_ = 0;
@@ -256,7 +312,20 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  status = emulator.RunFrames(max_frames, log_interval);
+  int request_frame = -1, request_song = 0;
+  if (const std::string r = absl::GetFlag(FLAGS_request_song); !r.empty() &&
+      sscanf(r.c_str(), "%d:%d", &request_frame, &request_song) != 2) {
+    std::cerr << "--request_song takes <frame>:<song>\n";
+    return 1;
+  }
+  status = emulator.RunFrames(max_frames, log_interval,
+                              absl::GetFlag(FLAGS_dump_audio),
+                              absl::GetFlag(FLAGS_press_start_every),
+                              request_frame, request_song);
+  if (absl::GetFlag(FLAGS_dump_audio)) {
+    if (auto w = emulator.WriteAudio(absl::GetFlag(FLAGS_audio_file)); !w.ok())
+      std::cerr << w.message() << "\n";
+  }
   if (!status.ok()) {
     std::cerr << "Emulation failed: " << status.message() << "\n";
     return 1;

@@ -91,6 +91,19 @@ bool AddressStaysFastRom(std::span<const uint8_t> edited, uint32_t pc) {
   return pc < start + 3 && (edited[start + 2] & 0x80) != 0;
 }
 
+// The SPC upload loaders' immediate operands (low, high and bank bytes of
+// each chain's address, see music::kSpcLoaders): a relocated music pack
+// repoints them, keeping FastROM banks.
+bool SpcLoaderOperandStaysFastRom(std::span<const uint8_t> edited,
+                                  uint32_t pc) {
+  static constexpr uint32_t kLoaders[4] = {0x0902, 0x0914, 0x0926, 0x0932};
+  for (uint32_t lo : kLoaders) {
+    if (pc == lo || pc == lo + 4 || pc == lo + 8)
+      return edited.size() > lo + 8 && (edited[lo + 8] & 0x80) != 0;
+  }
+  return false;
+}
+
 }  // namespace
 
 absl::StatusOr<JpTerrain> ReadJpTerrain(std::span<const uint8_t> rom) {
@@ -464,6 +477,8 @@ absl::StatusOr<PatchExport> MakeBasePatch(
     if (!in(BaseRomFootprint(), pc))
       continue;
     if (AddressStaysFastRom(edited, pc))
+      continue;
+    if (SpcLoaderOperandStaysFastRom(edited, pc))
       continue;
     if (conflicts.size() < 16)
       conflicts.push_back(absl::StrFormat("$%06X", pc));

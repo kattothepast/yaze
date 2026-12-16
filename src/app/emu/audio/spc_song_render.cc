@@ -38,6 +38,21 @@ absl::Status UploadChain(Apu& apu, std::span<const uint8_t> rom,
       absl::StrFormat("SPC chain at $%06X has no end", pc));
 }
 
+// The boot chain the game uploads first: the operands of its loader at PC
+// $0902 (LDA #lo ... LDA #hi ... LDA #bank), so a ROM whose music was moved
+// renders too.
+uint32_t BootChainPc(std::span<const uint8_t> rom) {
+  constexpr uint32_t lo = 0x0902;
+  if (rom.size() > lo + 8 && rom[lo - 1] == 0xA9 && rom[lo + 3] == 0xA9 &&
+      rom[lo + 7] == 0xA9) {
+    const uint32_t bank = rom[lo + 8] & 0x7F;
+    const uint32_t addr = rom[lo] | (rom[lo + 4] << 8);
+    if (addr >= 0x8000)
+      return bank * 0x8000 + (addr & 0x7FFF);
+  }
+  return kCommonChainPc;
+}
+
 }  // namespace
 
 absl::StatusOr<RenderedAudio> RenderRomSong(std::span<const uint8_t> rom,
@@ -48,11 +63,12 @@ absl::StatusOr<RenderedAudio> RenderRomSong(std::span<const uint8_t> rom,
   Apu apu(memory);
   apu.Init();
   apu.Reset();
-  if (auto s = UploadChain(apu, rom, kCommonChainPc); !s.ok())
+  const uint32_t boot = BootChainPc(rom);
+  if (auto s = UploadChain(apu, rom, boot); !s.ok())
     return s;
   apu.BootstrapDirect(kDriverEntry);
   apu.RunApuCycles(kResetCycles);
-  if (bank_chain_pc != kCommonChainPc) {
+  if (bank_chain_pc != boot) {
     if (auto s = UploadChain(apu, rom, bank_chain_pc); !s.ok())
       return s;
   }

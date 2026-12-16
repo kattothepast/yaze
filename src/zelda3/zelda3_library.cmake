@@ -91,6 +91,10 @@ set(
   zelda3/music/music_bank.cc
   zelda3/music/song_bank_layout.cc
   zelda3/music/midi_import.cc
+  zelda3/music/tracker_module.cc
+  zelda3/music/phrase_compress.cc
+  zelda3/music/tracker_import.cc
+  zelda3/music/music_pack.cc
   zelda3/alttpr/alttpr_base.cc
   zelda3/alttpr/alttpr_export.cc
   zelda3/alttpr/alttpr_workflow.cc

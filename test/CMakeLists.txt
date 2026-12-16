@@ -840,6 +840,7 @@ if(YAZE_BUILD_TESTS)
     unit/emu/spc700_reset_test.cc
     unit/emu/apu_dsp_test.cc
     unit/emu/spc_song_render_test.cc
+    unit/emu/music_pack_test.cc
     unit/emu/apu_ipl_handshake_test.cc
     unit/emu/disassembler_test.cc
     unit/emu/memory_rom_mapping_test.cc
@@ -975,6 +976,7 @@ if(YAZE_BUILD_TESTS)
     unit/zelda3/music_editing_test.cc
     unit/zelda3/alttpr_test.cc
     unit/zelda3/midi_import_test.cc
+    unit/zelda3/tracker_module_test.cc
     unit/zelda3/dungeon_component_unit_test.cc
     unit/zelda3/dungeon/draw_routine_symbology_test.cc
     unit/zelda3/dungeon/draw_routine_registry_ids_test.cc

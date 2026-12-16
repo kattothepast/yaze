@@ -451,6 +451,8 @@ MusicSong BuildSong(const std::vector<Voice>& voices, const SongSetup& setup,
 }
 }  // namespace
 
+int VanillaSoundingShift(int instrument) { return SoundingShift(instrument); }
+
 int InstrumentForGmProgram(int program) {
   program = std::clamp(program, 0, 127);
   if (program < 8)

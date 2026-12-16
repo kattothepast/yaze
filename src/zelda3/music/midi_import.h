@@ -40,6 +40,9 @@ enum class AlttpInstrument : int {
   kPiano = 24,
 };
 
+/// Semitones a vanilla instrument sounds above the note written for it.
+int VanillaSoundingShift(int instrument);
+
 /// The vanilla instrument a General MIDI program sounds closest to.
 int InstrumentForGmProgram(int program);
 

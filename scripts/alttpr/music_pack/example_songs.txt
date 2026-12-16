@@ -1,0 +1,43 @@
+# Song list for z3ed alttpr-music-pack --songs-file. One "<number> = <file>"
+# per line; files without a directory are looked for next to this list.
+# Remove the # in front of the songs you have files for.
+#
+# Overworld bank (1-15)
+# 1  = title.xm              # Title
+# 2  = light_world.xm        # Light World
+# 3  = beginning.mod         # Beginning (rainy intro)
+# 4  = rabbit.mod            # Rabbit (bunny Link)
+# 5  = lost_woods.mod        # Forest
+# 6  = intro.mod             # Intro
+# 7  = kakariko.it           # Town
+# 8  = warp.mod              # Warp
+# 9  = dark_world.it         # Dark World
+# 10 = master_sword.mod      # Master Sword
+# 11 = file_select.mod       # File Select (keep it short)
+# 12 = soldier.mod           # Soldier
+# 13 = mountain.xm           # Mountain (15 follows it unless given)
+# 14 = shop.mod              # Shop
+# 15 = fanfare.mod           # Fanfare
+#
+# Dungeon bank (16-31)
+# 16 = castle.it             # Castle
+# 17 = pendant_dungeon.xm    # Palace (Pendant)
+# 18 = cave.mod              # Cave (24 follows it unless given)
+# 19 = clear.mod             # Clear
+# 20 = church.mod            # Church
+# 21 = boss.xm               # Boss
+# 22 = crystal_dungeon.xm    # Dungeon (Crystal)
+# 23 = psychic.mod           # Psychic
+# 24 = secret_way.mod        # Secret Way
+# 25 = rescue.mod            # Rescue
+# 26 = crystal.mod           # Crystal
+# 27 = fountain.mod          # Fountain
+# 28 = pyramid.mod           # Pyramid
+# 29 = kill_agahnim.mod      # Kill Agahnim
+# 30 = ganon_room.mod        # Ganon Room
+# 31 = last_boss.xm          # Last Boss
+#
+# Credits bank (32-34)
+# 32 = credits1.mod
+# 33 = credits2.mod
+# 34 = credits3.mod
