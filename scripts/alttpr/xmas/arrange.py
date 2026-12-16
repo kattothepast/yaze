@@ -246,6 +246,17 @@ def bells(length, every=0.5, key=54, vel=50, accent=None):
     return notes
 
 
+def backbeat(length, bar, key=42, vel=40):
+    """A quiet closed hi-hat on beats 2 and 4."""
+    notes, t = [], 0.0
+    while t < length - 1e-6:
+        for beat in range(1, bar, 2):
+            if t + beat < length - 1e-6:
+                notes.append((t + beat, 0.1, key, vel))
+        t += bar
+    return notes
+
+
 def drums(length, bar, kick=36, snare=38, vel=70):
     notes, t = [], 0.0
     while t < length - 1e-6:
@@ -299,7 +310,7 @@ def jingle_bells():
     s.part(1, BASS, bass_line(parse_chords(chords), around=43), volume=110)
     s.part(2, PIZZ, chord_part(parse_chords(chords), around=64), volume=85,
            pan=40)
-    s.part(DRUMS, 0, bells(total, every=0.5, vel=45, accent=2), volume=90)
+    s.part(DRUMS, 0, backbeat(total, 4), volume=70)
     return s
 
 
@@ -324,7 +335,6 @@ def deck_the_halls():
     s.part(2, BASS, bass_line(parse_chords(chords), around=41), volume=110)
     s.part(3, HARP, chord_part(parse_chords(chords), around=60,
                                pattern='arp'), volume=70, pan=44)
-    s.part(DRUMS, 0, bells(total, every=1.0, vel=50), volume=80)
     return s
 
 
@@ -430,7 +440,6 @@ def we_wish_you():
                                pattern='waltz'), volume=75, pan=44)
     s.part(2, BASS, bass_line(parse_chords(chords), around=43,
                               pattern='root'), volume=105)
-    s.part(DRUMS, 0, bells(total, every=1.0, vel=45, accent=3), volume=80)
     return s
 
 

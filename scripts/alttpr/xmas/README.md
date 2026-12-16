@@ -7,21 +7,32 @@ patch that changes only the music.
 ## Build the patch
 
 ```bash
-python3 scripts/alttpr/xmas/arrange.py xmas_mid
+scripts/alttpr/xmas/build_christmas.sh base.sfc out [overworld_midi_dir]
 ```
+
+The carols go to the dungeon songs:
+
+| Song | Plays in | Carol |
+|---|---|---|
+| 14 | shops | We Wish You a Merry Christmas |
+| 16 | Hyrule Castle | Joy to the World |
+| 17 | Pendant dungeons | Jingle Bells |
+| 18 | caves | Deck the Halls |
+| 20 | Sanctuary | Silent Night |
+| 21 | bosses | Carol of the Bells |
+| 22 | Crystal dungeons | God Rest Ye Merry Gentlemen |
+| 27 | fairy fountains | What Child Is This |
+| 28 | "Pyramid" | Good King Wenceslas |
+
+The overworld songs come from MIDI files in `overworld_midi_dir`, by name:
+`light_world.mid` (song 2), `dark_world.mid` (9), `kakariko.mid` (7) and
+`lost_woods.mid` (5). A missing file leaves the base's song. The script runs
+`arrange.py`, then `z3ed alttpr-music` with these mappings; any song can also
+be given by hand:
 
 ```bash
 z3ed alttpr-music --base base.sfc --out christmas.asm --futaba-project \
-  --preview-dir previews \
-  --song 2=xmas_mid/jingle_bells.mid \
-  --song 5=xmas_mid/carol_of_the_bells.mid \
-  --song 7=xmas_mid/deck_the_halls.mid \
-  --song 9=xmas_mid/god_rest_ye.mid \
-  --song 14=xmas_mid/we_wish_you.mid \
-  --song 16=xmas_mid/joy_to_the_world.mid \
-  --song 17=xmas_mid/good_king_wenceslas.mid \
-  --song 20=xmas_mid/silent_night.mid \
-  --song 22=xmas_mid/what_child_is_this.mid
+  --preview-dir previews --song 2=light_world.mid --song 20=silent_night.mid
 ```
 
 `christmas.asm` holds `org`/`db` lines for the music upload areas only. Build
@@ -44,8 +55,9 @@ z3ed alttpr-music --base christmas.sfc --render 2 --render 20 --preview-dir chec
   points song 15 at song 13's data.
 - Song 11 (file select) stays resident in the sound driver and holds only
   about 500 bytes.
-- A bank must hold its songs. The overworld bank (songs 1-15) has room for a
-  few full carols, the dungeon bank (16-31) for about four. Phrases that come
+- A bank must hold its songs. The dungeon bank (16-31) holds the nine carols
+  above with a little room to spare; the overworld bank (1-15) has room for
+  four dense songs (a 64-bar, 8-channel song takes about 1.5 KB). Phrases that come
   back are stored once, so a song with repeats costs less.
 - The seed generator's music-off option writes zero volumes at fixed
   addresses in the original songs. With replaced songs those writes can land
@@ -58,6 +70,8 @@ z3ed alttpr-music --base christmas.sfc --render 2 --render 20 --preview-dir chec
   channel per note of the chord; the parts with the fewest notes are dropped
   first.
 - Notes are placed on a grid of 3 N-SPC ticks (1/24 of a quarter).
+- The sustain pedal is ignored: a piano part that relies on it plays its
+  notes as written (often short).
 - The General MIDI program picks the ALTTP instrument: piano 0-7, chimes
   8-15, ocarina 16-23 and 64-71, harp 24-31 and 45-46, strings 32-39 and
   48-51, choir 52-55, trumpet 56, trombone 57, horn 60, flute 72-79, square

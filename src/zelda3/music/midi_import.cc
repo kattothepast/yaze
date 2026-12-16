@@ -262,7 +262,8 @@ Drum DrumFor(int key) {
     case 56:  // cowbell
     case 80:  // triangles
     case 81:
-      return {int(I::kChimes), 96, 2};
+      // A soft cymbal tick: the chimes sample this high is a piercing beep.
+      return {int(I::kCymbal), 72, 1};
     default:
       return {int(I::kSnareB), 64, 2};
   }
